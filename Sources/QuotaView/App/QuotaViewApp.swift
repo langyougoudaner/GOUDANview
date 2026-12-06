@@ -108,7 +108,6 @@ final class QuotaViewAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         isPreparingTermination = true
-        BrandAnnouncementController.shared.stop()
         calendarController.stop()
         Task {
             async let stopStatus: Void = store.stop()

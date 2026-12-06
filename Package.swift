@@ -49,14 +49,10 @@ let package = Package(
                 "QuotaViewWidgetContract",
                 "QuotaViewActivityHookSupport"
             ],
-            exclude: [
-                "Resources/QuotaViewFeedbackQQ.jpg"
-            ],
             resources: [
                 .copy("Resources/CodexActivityRippleGlowShader.txt"),
                 .copy("Resources/CodexActivityStateSmokeShader.txt"),
                 .copy("Resources/CodexProviderIcon.png"),
-                .copy("Resources/QuotaViewAppIcon.png"),
                 .copy("Resources/GOUDANviewAppIcon.png"),
                 .process("Resources/AppTranslations.json"),
                 .copy("Resources/CodexAgentAvatars"),

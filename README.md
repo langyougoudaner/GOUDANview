@@ -1,233 +1,138 @@
-<p align="center"><img src="docs/media/readme/0.9.1/app-icon.png" alt="QuotaView" width="112"></p>
+<p align="center">
+  <img src="docs/assets/app-icon.png" alt="GOUDANview App Icon" width="112" height="112">
+</p>
 
-<h1 align="center">QuotaView</h1>
+<h1 align="center">GOUDANview</h1>
 
-<p align="center"><strong>Dynamic Island for AI agents.</strong><br>Tasks, approvals, and usage, together at the top of your desktop.</p>
+<p align="center">
+  <strong>Native macOS Multi-Agent Dynamic Island, Liquid Glass Calendar Workbench &amp; Quick Prompt Hub</strong>
+</p>
 
-<p align="center"><a href="https://github.com/Duoasa/QuotaView/releases/tag/v0.9.9-build.4"><img src="https://img.shields.io/badge/macOS-v0.9.9_Build_4-blue" alt="0.9.9 Build 4"></a> <img src="https://img.shields.io/badge/macOS-14%2B-111111" alt="macOS 14+"> <a href="https://github.com/Duoasa/QuotaView/actions/workflows/ci.yml"><img src="https://github.com/Duoasa/QuotaView/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue.svg" alt="GPL-3.0-only"></a></p>
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.0.0-0A84FF" alt="Version 1.0.0">
+  <img src="https://img.shields.io/badge/macOS-26%2B%20Liquid%20Glass-111111" alt="macOS 26+">
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138" alt="Swift 6">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue.svg" alt="GPL-3.0-only"></a>
+</p>
 
-<p align="center"><a href="https://quotaview.app/en/">QuotaView official website</a> · <a href="https://github.com/Duoasa/QuotaView/releases/download/v0.9.9-build.4/QuotaView-v0.9.9-build.4.zip"><strong>Download for macOS</strong></a> · <a href="#highlights">Highlights</a> · <a href="#supported-agents">Supported agents</a> · <a href="#installation">Install</a> · <a href="#windows">Windows notes</a></p>
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#upstream-attribution">Attribution</a> · <a href="#build-from-source">Build</a>
+</p>
 
-<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
+---
 
-<p><img src="docs/media/readme/0.9.1/en/cover.jpg" alt="QuotaView English product cover"></p>
+## Overview
 
-<p>QuotaView brings your AI agents’ work and usage together at the top of your desktop. See who is working, who needs a decision, and who just finished. Expand the Island for task details, supported requests, or a closer look at your remaining quota.</p>
+**GOUDANview** is a local-first native macOS productivity app that brings **multi-Agent live monitoring**, a **Liquid Glass calendar & todo workbench**, and **one-click prompt copying** together into two clean top-bar entry points:
 
+- **Top-Notch Dynamic Island**: Track live session states, approvals, interactive questions, and quota snapshots across local AI agents (Codex, Claude Code, Gemini CLI, Cursor, Copilot CLI, OpenCode, Devin, Antigravity, Kimi Code, DSH, and more).
+- **Single Menu-Bar Calendar Icon**: Hover to peek at the native macOS 26 **Liquid Glass** calendar workbench and bottom quick-prompt strip; move away to auto-dismiss cleanly without interrupting your active window.
 
-<a name="highlights"></a>
-<h2>Highlights</h2>
+<a name="upstream-attribution"></a>
+## Upstream Attribution & License Compliance
 
-<p>A full feature overview of <strong>macOS 0.9.9</strong>. See the <a href="#windows">separate Windows notes</a> for its version and feature scope.</p>
+GOUDANview is an open-source derivative and feature consolidation:
 
-<table class="highlights">
-<tr>
-<td width="50%" valign="top">
-<p><strong>👀 Every agent, at a glance</strong></p>
-<ul>
-<li>Follow multiple local sessions through thinking, working, waiting, completed, and failed states.</li>
-<li>See available task titles, models, Tokens, elapsed time, and active tools on each card.</li>
-<li>Expand task details and public completion content, with subagent activity when the source provides parent relationships.</li>
-<li>Archive tasks, hover to expand, or pin the Island open to keep current work in view.</li>
-</ul>
-</td>
-<td width="50%" valign="top">
-<p><strong>✋ Approvals and answers in place</strong></p>
-<ul>
-<li>Review commands, working directories, reasons, and permission scopes before deciding.</li>
-<li>Allow or deny supported Codex, Claude Code, DSH, and Antigravity permission requests from the Island.</li>
-<li>Answer supported Codex questions and Claude Code single-choice questions in place.</li>
-<li>Unsupported requests and forms return to the original client for confirmation.</li>
-</ul>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<p><strong>📊 Quota, Tokens, and cost</strong></p>
-<ul>
-<li>Switch between Codex and Claude Code to see available five-hour and weekly limits and reset times.</li>
-<li>Explore Token history, estimated model costs, and activity heatmaps.</li>
-<li>See available Codex plan and Credits data; enable Claude official limit collection when needed.</li>
-<li>Keep usage visible with a floating capsule and Small / Medium desktop widgets.</li>
-</ul>
-</td>
-<td width="50%" valign="top">
-<p><strong>🎟️ Reset credits before they expire</strong></p>
-<ul>
-<li>See available Codex reset credits and a time-ordered list of those expiring within a week.</li>
-<li>Scan a compact “Expiring soon + time” row; hover for the full date and time zone.</li>
-<li>Protect credits with a usage switch, confirm each reset, and retry interrupted operations safely.</li>
-<li>Copy /limit-reset for Claude Code and run it in the original client.</li>
-</ul>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<p><strong>🎨 Make it fit your desktop</strong></p>
-<ul>
-<li>Choose liquid glass or classic solid color, with live previews of state smoke, quantum noise, and liquid waves.</li>
-<li>Adjust expanded width, capsule visibility, privacy, and auto-expand; completed cards use a neutral background.</li>
-<li>Follow the active window or pointer across displays, or keep the Island on a selected screen.</li>
-<li>Use Simplified Chinese, Traditional Chinese, English, Japanese, Korean, or Spanish.</li>
-</ul>
-</td>
-<td width="50%" valign="top">
-<p><strong>⚡ Local processing, work on demand</strong></p>
-<ul>
-<li>Manage 11 agent integration entries with independent switches and connection status.</li>
-<li>Process task information locally through local APIs, session records, hooks, or plugins.</li>
-<li>Reduce repeated reads, parse Claude transcripts in the background, and load effect renderers on demand.</li>
-<li>Developer ID signed and Apple notarized; update checks are on by default, with downloads and installation confirmed by you.</li>
-</ul>
-</td>
-</tr>
-</table>
+1. **Dynamic Island & Multi-Agent Core** is derived from **[Duoasa/QuotaView](https://github.com/Duoasa/QuotaView)** (baseline `v0.9.9-build.4`, commit `7c2bce1`, licensed under **`GPL-3.0-only`**).
+2. **V5 Liquid Glass Calendar, Task Reminders & Quick Prompt System** is integrated from the author's previous standalone project, **Desktop Sentry**.
+3. In compliance with `GPL-3.0-only`, GOUDANview is distributed under **`GPL-3.0-only`** with all upstream licenses and third-party notices preserved ([`LICENSE`](LICENSE), [`LICENSES/MIT.txt`](LICENSES/MIT.txt), [`ProviderIconNotices.txt`](Sources/QuotaView/Resources/ProviderIconNotices.txt), [`YamsNotices.txt`](Sources/QuotaView/Resources/YamsNotices.txt), and [`AstaSans-OFL.txt`](Resources/Fonts/AstaSans-OFL.txt)).
 
-<p><sub>Native liquid glass requires macOS 26+; macOS 14–15 uses translucent material. Quota and metadata depend on the source; missing data stays unknown. Costs are estimates.</sub></p>
+> A read-only baseline branch `upstream/quotaview-0.9.9` is kept in this repository so anyone can inspect all modifications directly via `git diff upstream/quotaview-0.9.9..main`.
 
+---
 
-<a name="supported-agents"></a>
-<h2>Supported agents</h2>
+## Key Features & Changes Beyond Upstream QuotaView
 
-<p>Enable each integration in Settings → Agent integration. Every entry is managed independently.</p>
+### 1. Minimal Dual Top-Bar Entry
+- **Smooth 120Hz Dynamic Island Motion**: Fixed AppKit `constrainFrameRect` single-frame snapping and added true-geometry 120Hz ease-out interpolation (`0.42s` expand / `0.28s` collapse) while keeping notch ears and corner radii optically crisp.
+- **Uncluttered Defaults**: The bottom floating usage pill is disabled by default (toggle retained in Settings).
+- **Single Menu-Bar Calendar Entry**:
+  - Hover for `0.12s` to peek at the calendar workbench; move away (`0.20s`) to auto-dismiss;
+  - Left-click to pin or dismiss immediately;
+  - Right-click for instant access to up to **6 pinned quick prompts** (click to copy), All Prompts, Settings, and Quit.
 
-<table class="agents">
-<tr>
-<td align="center" width="20%" valign="top"><img src="Sources/QuotaView/Resources/CodexProviderIcon.png" alt="Codex official icon" width="44"><br><strong>Codex</strong><br><sub></sub></td>
-<td align="center" width="20%" valign="top"><img src="Sources/QuotaView/Resources/ProviderIcons.xcassets/ClaudeApplicationIcon.imageset/ClaudeApplicationIcon.png" alt="Claude Code official icon" width="44"><br><strong>Claude Code</strong><br><sub></sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/dsh.svg" alt="DSH official icon" width="44"><br><strong>DSH</strong><br><sub></sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/kimi.svg" alt="Kimi Code official icon" width="44"><br><strong>Kimi Code</strong><br><sub></sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/cursor.svg" alt="Cursor official icon" width="44"><br><strong>Cursor</strong><br><sub>Preview</sub></td>
-</tr>
-<tr>
-<td align="center" width="20%" valign="top"><img src="Sources/QuotaView/Resources/ProviderIcons.xcassets/GeminiCLIProviderMark.imageset/GeminiCLIProviderMark.svg" alt="Gemini CLI official icon" width="44"><br><strong>Gemini CLI</strong><br><sub>Preview</sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/opencode.svg" alt="OpenCode official icon" width="44"><br><strong>OpenCode</strong><br><sub>Preview</sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/copilot.svg" alt="GitHub Copilot CLI official icon" width="44"><br><strong>GitHub Copilot CLI</strong><br><sub>Preview</sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/devin.svg" alt="Devin Desktop official icon" width="44"><br><strong>Devin Desktop</strong><br><sub>Preview</sub></td>
-<td align="center" width="20%" valign="top"><img src="docs/media/readme/agents/devin.svg" alt="Devin CLI official icon" width="44"><br><strong>Devin CLI</strong><br><sub>Preview</sub></td>
-</tr>
-<tr>
-<td align="center" width="20%" valign="top"><img src="Sources/QuotaView/Resources/ProviderIcons.xcassets/AntigravityApplicationIcon.imageset/Antigravity.png" alt="Antigravity" width="44"><br><strong>Antigravity</strong></td>
-</tr>
-</table>
+### 2. V5 Liquid Glass Calendar Workbench
+- **Native macOS 26 Optical Refraction**: Uses Apple's native `.glassEffect(.regular)` material (with `.clear` optional) inside a `42pt` transparent outer shadow margin so drop shadows never hard-clip.
+- **Full Calendar & Task Workflow**: Month grid with Chinese lunar dates and 2026 holiday/workday badges, drag-to-reschedule across days, right-hand daily task/completed sidebar, overdue pulse rings, and local notification reminders.
+- **Independent Appearance Controls**: Calendar appearance (`system` / `light` / `dark`), glass style, and tint opacity live in `~/Library/Application Support/GOUDANview/workbench.json`, completely decoupled from Notch Island appearance settings.
 
-<p><strong>Approvals and replies:</strong> Handle supported approvals from Codex, Claude Code, DSH, and Antigravity in the Island. Codex and Claude Code also support answering some questions.</p>
-<p><strong>Open conversation:</strong> When QuotaView can identify the original session, open it from task details in Codex, Claude Code desktop sessions, official DSH, Antigravity, Cursor, or Devin Desktop. DSH and Antigravity require Accessibility permission. Check its status at the top of Agent integration.</p>
+### 3. Embedded Quick Prompt Bar & Native Settings Integration
+- **Bottom 52pt Quick-Prompt Copy Strip**: One-click copy right inside the hover-peek calendar (with visual confirmation and subtle audio feedback, without pinning the panel).
+- **Unified Settings Pages**: Added native **Calendar & Data** and **Quick Prompts** pages built on QuotaView's `NativeSettingsCard` design system.
+- **Drag-Reorder Window Fix**: Disabled `isMovableByWindowBackground` on the Settings window and exported the drag UTType in `Info.plist` so reordering Agents never drags the window background.
+- **Custom Liquid Glass `G` Icon**: Pure frosted-glass `G` app icon synced across `.icns`, `.xcassets`, and in-app About views.
 
-<p><strong>Devin:</strong> Desktop and CLI appear separately. Desktop covers local Devin Local sessions. Models and current-turn Tokens require compatible local records; start a new turn after updating.</p>
+### 4. Local-First Privacy & Legacy Data Migration
+- **Zero Telemetry / Local-Only Storage**: All workbench data stays in `~/Library/Application Support/GOUDANview/`. Removed upstream Sparkle auto-updater, remote announcement polling, QQ feedback links, Windows port, R&D prototypes, and the legacy Skill Sentry module.
+- **One-Click Read-Only Import from Desktop Sentry**: Reads legacy `~/Library/Application Support/DesktopSentry/` tasks, V5 calendar metadata, and quick prompts (supporting both Apple ReferenceDate float timestamps and ISO-8601 strings) without modifying source files.
 
-<p><strong>Compatibility:</strong> Preview integrations are still being validated across client environments. OpenCode currently covers 1.x. Available data and interactions differ by client.</p>
+---
 
-<details>
-<summary><strong>View integration capabilities</strong></summary>
+<a name="build-from-source"></a>
+## Build from Source (No Xcode Required)
 
-<table>
-<thead><tr><th>Agent</th><th>Task state</th><th>Approvals and replies</th><th>Models and usage</th></tr></thead>
-<tbody><tr><td>Codex</td><td>Tasks, tools, and available parent/subagent activity</td><td>Supported approvals and questions in the Island</td><td>Models, Tokens, quota, Credits, history, and estimated cost</td></tr>
-<tr><td>Claude Code</td><td>Tasks, tools, and completion content</td><td>Supported approvals and single-choice questions in the Island</td><td>Models, Tokens, history, and estimated cost; optional official limits</td></tr>
-<tr><td>Antigravity</td><td>Local sessions and tool activity</td><td>Supported tool approvals in the Island</td><td>Token history from local logs. Live quotas from the official CLI or desktop app.</td></tr>
-<tr><td>DSH</td><td>Native plugin events, session titles, final answers, and available child sessions</td><td>Supported tool approvals in the Island; otherwise confirm in DSH</td><td>Models and Tokens supplied by events</td></tr>
-<tr><td>Kimi Code</td><td>Hook task, tool, and state events</td><td>Permission reminders; confirm in the client</td><td>Models supplied by events; no account quota panel</td></tr>
-<tr><td>Cursor · Preview</td><td>Local hook task and tool state</td><td>Confirm in the client; no permission reminders</td><td>Models supplied by events; no account quota panel</td></tr>
-<tr><td>Gemini CLI · Preview</td><td>Local hook task and tool state</td><td>Permission reminders; confirm in the client</td><td>Models supplied by events; no account quota panel</td></tr>
-<tr><td>OpenCode · Preview</td><td>1.x plugin tasks, tools, and child sessions</td><td>Permission reminders; confirm in the client</td><td>Models and titles supplied by events; no account quota panel</td></tr>
-<tr><td>GitHub Copilot CLI · Preview</td><td>Local hook task and tool state</td><td>Permission reminders; confirm in the client</td><td>Metadata supplied by events; no account quota panel</td></tr>
-<tr><td>Devin Desktop · Preview</td><td>Local Devin Local sessions; independent switch</td><td>Permission reminders; confirm in the client</td><td>Session model and current-turn Tokens from compatible local records</td></tr>
-<tr><td>Devin CLI · Preview</td><td>Local CLI sessions; independent switch</td><td>Permission reminders; confirm in the client</td><td>Session model and current-turn Tokens from compatible local records</td></tr>
-</tbody></table>
-<p><a href="docs/specs/agent-integrations.md">Integration details and compatibility</a></p>
-</details>
+### Requirements
+- **OS**: macOS 26+ recommended for native Liquid Glass rendering (SwiftPM minimum platform: macOS 14+)
+- **Toolchain**: Apple Command Line Tools with Swift 6.0+ (full Xcode.app is **not** required)
 
+### Build Command
 
-<a name="in-action"></a>
-<h2>In action</h2>
+```bash
+git clone https://github.com/langyougoudaner/GOUDANview.git
+cd GOUDANview
+./scripts/build-goudanview.sh
+```
 
-<p><strong>Compact state: task status and the floating usage capsule</strong></p>
-<p><img src="docs/media/readme/0.9.1/en/01-compact.jpg" alt="Compact state: task status and the floating usage capsule"></p>
+This builds the release `QuotaView` binary and `QuotaViewActivityHook` helper via SwiftPM, packages `dist/GOUDANview.app`, and ad-hoc signs & verifies the bundle.
 
-<p><strong>Expanded state: tasks and details across agents</strong></p>
-<p><img src="docs/media/readme/0.9.1/en/02-expanded.jpg" alt="Expanded state: tasks and details across agents"></p>
+> **Optional `Assets.car` note for Xcode-free builds**:  
+> Apple Command Line Tools does not include `actool`. To bundle pre-compiled provider vector assets on a machine without Xcode, set `GOUDANVIEW_REFERENCE_ZIP` to the upstream `QuotaView-v0.9.9-build.4.zip` release archive before running `./scripts/build-goudanview.sh`. Without it, the app still builds and runs cleanly with bundled fallbacks.
 
-<p><strong>Approvals: review the request before deciding</strong></p>
-<p><img src="docs/media/readme/0.9.1/en/03-approval.jpg" alt="Approvals: review the request before deciding"></p>
+---
 
-<p><strong>Usage: quota, Tokens, estimated cost, and activity</strong></p>
-<p><img src="docs/media/readme/0.9.1/en/04-usage.jpg" alt="Usage: quota, Tokens, estimated cost, and activity"></p>
+## Project Layout
 
-<p><strong>Reset credits: availability, protection, and expiry</strong></p>
-<p><img src="docs/media/readme/0.9.1/en/05-reset.jpg" alt="Reset credits: availability, protection, and expiry"></p>
+```text
+GOUDANview/
+├── Package.swift                        # SwiftPM manifest (Sparkle-free)
+├── Sources/
+│   ├── QuotaView/
+│   │   ├── App/                         # App lifecycle, preferences, status bar wiring
+│   │   ├── Island/                      # Dynamic Island & 120Hz geometry engine
+│   │   ├── Runtimes/                    # Local AI agent bridges & quota probes
+│   │   ├── Settings/                    # Native Settings (incl. Calendar & Prompts)
+│   │   ├── Workbench/                   # V5 Liquid Glass Calendar, Reminders & Quick Prompts
+│   │   └── Resources/                   # Custom icon, Metal shaders, translations, notices
+│   ├── QuotaViewCore/                   # Core models & provider parsing
+│   ├── QuotaViewActivityHook/           # Lightweight activity hook helper
+│   └── QuotaViewActivityHookSupport/    # Shared hook contract
+├── Resources/                           # AppIcon.icns, Assets.xcassets, AstaSans fonts
+├── Tests/                               # Unit tests
+├── scripts/
+│   ├── build-goudanview.sh              # Xcode-free release build & signing script
+│   ├── pre-push-privacy-check.sh        # Pre-push secret/path/user-data gate
+│   ├── check-localizations.py           # Localization catalog check
+│   └── start-codex-shared-answers.command
+├── LICENSE                              # GNU GPL v3.0
+├── LICENSES/MIT.txt                     # Upstream MIT notice
+└── CHANGELOG.md                         # Release notes
+```
 
+---
 
-<a name="installation"></a>
-<h2>Installation and updates</h2>
+## Privacy & Pre-Push Verification
 
-<p><strong>macOS 14+</strong> · Universal Apple silicon + Intel · Developer ID signed · Apple notarized</p>
+- All workbench data stays strictly local on your Mac.
+- Before pushing commits, run the bundled privacy gate to verify no secrets, machine-local `/Users/` paths, user data, or build artifacts are included:
 
-<ol><li>Download <a href="https://github.com/Duoasa/QuotaView/releases/download/v0.9.9-build.4/QuotaView-v0.9.9-build.4.zip">QuotaView 0.9.9 Build 4</a>, unzip it, and open <code>QuotaView.app</code>.</li><li>Open Settings → Agent integration and enable the agents installed and configured on your Mac.</li><li>Codex can discover local tasks automatically. After installing hooks or plugins, start a new session or restart the client as prompted.</li></ol>
+```bash
+bash scripts/pre-push-privacy-check.sh
+```
 
-<p><strong>Automatic update checks are on by default.</strong> Existing preferences are respected, and checks can be disabled in Settings. Downloads and installation still require confirmation.</p>
+---
 
-<details>
-<summary><strong>New in 0.9.9</strong></summary>
-<ul>
-<li>Build 4 refreshes the island’s Liquid Glass rendering, adds a redesigned per-agent quota view and delivers announcements in the app.</li>
-<li>Build 3 fixes DSH approvals with older settings and lets you send answers to a visible Codex question from the island. Approval and question panels follow your island width.</li>
-<li>Build 2 groups Antigravity subtasks under their parent and preserves Claude Code subagent names across tool events.</li>
-<li>0.9.9 is the last open-source version of QuotaView.</li>
-<li>Follow Antigravity’s current step and track multi-step plans in Antigravity and Claude Code.</li>
-<li>Answer supported single questions and review approvals in the island, or jump back to the matching terminal session.</li>
-<li>Check quotas and balances directly across seven providers and manage all 11 agent connections in Settings.</li>
-</ul>
-<p><a href="https://github.com/Duoasa/QuotaView/releases/tag/v0.9.9-build.4">Full release notes</a> · <a href="VERSION_HISTORY.md">Version history</a></p>
-</details>
+## License & Credits
 
-
-<a name="windows"></a>
-<h2>Windows · Separate edition</h2>
-
-<p>The current Windows release is <strong>0.8.3-win.13</strong>, with its own release and update channel. The product images and agent list above describe macOS 0.9.9.</p>
-
-<ul>
-<li>Includes a solid-color Island, task status, approvals and answers for compatible clients, usage statistics, AI orb, and quantum noise.</li>
-<li>Features are adapted to Windows. Native macOS liquid glass and desktop widgets are not included; see the Windows documentation for its agent scope.</li>
-<li>Requires Windows x64 and WebView2 Evergreen Runtime. Extract the whole archive and run <code>QuotaView.Native.exe</code>; keep the full application folder.</li>
-</ul>
-
-<p><a href="https://github.com/Duoasa/QuotaView/releases/download/v0.8.3-win.13/QuotaView-Windows-0.8.3-win.13-x64.zip"><strong>Download for Windows</strong></a> · <a href="https://github.com/Duoasa/QuotaView/releases/tag/v0.8.3-win.13">Windows release notes</a> · <a href="Windows/README.md">Installation and connections</a></p>
-
-
-<a name="privacy"></a>
-<h2>Privacy and local processing</h2>
-
-<p>Task information is processed locally. QuotaView does not send task content to a QuotaView service or collect login credentials. Integration setup backs up client configuration and manages only its own entries. Live quota queries and resets use the relevant provider service.</p>
-
-<p>Codex resets retain only a local operation record for safe retries. Please omit credentials and raw session logs from bug reports.</p>
-
-
-<a name="build"></a>
-<h2>Build from source</h2>
-
-<pre><code>git clone https://github.com/Duoasa/QuotaView.git
-cd QuotaView
-swift test
-swift run QuotaView</code></pre>
-
-<p>Requires Swift 6 or a compatible Xcode toolchain; DSH plugin tests also require Node.js. For the complete app and widgets, open <code>QuotaView.xcodeproj</code>, select the <strong>QuotaView</strong> scheme and <strong>My Mac</strong>, then run.</p>
-
-<p><a href="docs/workflow/RELEASE.md">Release workflow</a> · <a href="Windows/README.md">Windows build instructions</a></p>
-
-
-<a name="feedback"></a>
-<h2>Project and feedback</h2>
-
-<p><a href="https://github.com/Duoasa/QuotaView/issues/new/choose">Report an issue</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="docs/specs/README.md">Design and behavior specs</a></p>
-
-<p>QQ feedback group: <strong>1108649282</strong></p>
-
-<p align="center"><img src="docs/media/readme/shared/feedback-qr.jpg" alt="QuotaView QQ feedback group QR code" width="240"></p>
-
-<h2>License</h2>
-
-<p>Copyright © 2026 Duoasa. This revision of QuotaView is licensed under the <a href="LICENSE">GNU General Public License, version 3 only (GPL-3.0-only)</a>. Components and assets with separate license or attribution notices retain their own terms.</p>
-
-<p>Previously published MIT versions, including <a href="https://github.com/Duoasa/QuotaView/blob/v0.9.9-build.1/LICENSE">macOS 0.9.9 Build 1</a>, retain their <a href="LICENSES/MIT.txt">original MIT license</a>.</p>
+- Licensed under the [GNU General Public License v3.0 (`GPL-3.0-only`)](LICENSE).
+- Built upon **[Duoasa/QuotaView](https://github.com/Duoasa/QuotaView)** (`v0.9.9-build.4`).
+- Third-party notices are preserved in [`LICENSES/MIT.txt`](LICENSES/MIT.txt), [`Sources/QuotaView/Resources/ProviderIconNotices.txt`](Sources/QuotaView/Resources/ProviderIconNotices.txt), [`Sources/QuotaView/Resources/YamsNotices.txt`](Sources/QuotaView/Resources/YamsNotices.txt), and [`Resources/Fonts/AstaSans-OFL.txt`](Resources/Fonts/AstaSans-OFL.txt).

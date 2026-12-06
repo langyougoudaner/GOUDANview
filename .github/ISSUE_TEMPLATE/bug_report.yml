@@ -1,18 +1,17 @@
 name: Bug report
-description: Report a reproducible QuotaView problem
+description: Report a reproducible GOUDANview issue
 title: "[Bug]: "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve QuotaView. Do not include credentials, authentication tokens, or an unredacted `~/.codex` file.
+        Thanks for reporting an issue with GOUDANview. Never attach credentials, API keys, or unredacted personal data files.
 
   - type: input
     id: version
     attributes:
-      label: QuotaView version
-      description: Find this in the release filename or app information.
-      placeholder: "0.1.5 (Build 6)"
+      label: GOUDANview version
+      placeholder: "1.0.0 (Build 1)"
     validations:
       required: true
 
@@ -20,31 +19,23 @@ body:
     id: macos
     attributes:
       label: macOS version
-      placeholder: "macOS 15.5"
+      placeholder: "macOS 26.x"
     validations:
       required: true
 
   - type: dropdown
-    id: hardware
+    id: area
     attributes:
-      label: Mac hardware
+      label: Affected area
       options:
-        - Apple Silicon
-        - Intel
-        - Unknown
-    validations:
-      required: true
-
-  - type: dropdown
-    id: codex_source
-    attributes:
-      label: Codex installation
-      options:
-        - ChatGPT app
-        - Homebrew
-        - Custom executable path
-        - PATH
-        - Unknown
+        - Dynamic Island
+        - Liquid Glass Calendar
+        - Quick Prompts
+        - Settings
+        - Agent integration
+        - Desktop Sentry import
+        - Build / Packaging
+        - Other
     validations:
       required: true
 
@@ -53,9 +44,8 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open QuotaView
-        2. Click ...
-        3. Observe ...
+        1. Open GOUDANview
+        2. ...
     validations:
       required: true
 
@@ -73,17 +63,10 @@ body:
     validations:
       required: true
 
-  - type: textarea
-    id: diagnostics
-    attributes:
-      label: Redacted diagnostics
-      description: Optional. Remove personal information, tokens, account responses, and local paths before posting.
-      render: shell
-
   - type: checkboxes
     id: checks
     attributes:
-      label: Safety check
+      label: Privacy check
       options:
-        - label: I have removed credentials, tokens, and other sensitive account data.
+        - label: I have removed credentials, tokens, local paths, and personal tasks/prompts.
           required: true
