@@ -13,7 +13,10 @@ struct QuotaViewApp: App {
                 store: appDelegate.store,
                 preferences: appDelegate.preferences,
                 activityRuntime: appDelegate.activityRuntime,
-                updateController: appDelegate.updateController
+                updateController: appDelegate.updateController,
+                workbenchStore: appDelegate.workbenchStore,
+                calendarController: appDelegate.calendarController,
+                pageRouter: appDelegate.settingsPageRouter
             )
             .environment(\.locale, appDelegate.preferences.locale)
         }
@@ -27,18 +30,17 @@ final class QuotaViewAppDelegate: NSObject, NSApplicationDelegate {
     let preferences: AppPreferences
     let activityRuntime: CodexActivityRuntime
     let updateController: AppUpdateController
+    let workbenchStore: GOUDANWorkbenchStore
+    private(set) var calendarController: GOUDANCalendarController!
+    let settingsPageRouter = GOUDANSettingsPageRouter()
 
+    private let isGoudanPreview = ProcessInfo.processInfo.arguments.contains("--goudan-preview")
     private var settingsWindowController: QuotaViewSettingsWindowController?
     private var isPreparingTermination = false
 
     override init() {
         AstaSansFontRegistrar.registerBundledFonts()
         let preferences = AppPreferences()
-        if Bundle.main.bundleIdentifier == "com.quotaview.development073",
-           UserDefaults.standard.object(forKey: "development073.initialized") == nil {
-            preferences.codexActivityIslandEnabled = true
-            UserDefaults.standard.set(true, forKey: "development073.initialized")
-        }
         let statusStore = CodexStatusStore(preferences: preferences)
         self.preferences = preferences
         self.store = statusStore
@@ -47,28 +49,43 @@ final class QuotaViewAppDelegate: NSObject, NSApplicationDelegate {
             quotaStatusStore: statusStore
         )
         self.updateController = AppUpdateController()
+        self.workbenchStore = GOUDANWorkbenchStore(isPreviewMode: isGoudanPreview)
         super.init()
+
+        self.calendarController = GOUDANCalendarController(
+            store: workbenchStore,
+            onOpenSettings: { [weak self] page in
+                self?.settingsWindowController?.openSettings(page: page)
+            }
+        )
     }
 
     func applicationDidFinishLaunching(
         _ notification: Notification
     ) {
-        // The controller admits only the official, trusted Release identity.
-        // Debug and isolated development builds remain inactive.
+        NSApp.applicationIconImage = SettingsFeedbackResources.appIcon
         updateController.start()
         let settings = QuotaViewSettingsWindowController(
             store: store,
             preferences: preferences,
             activityRuntime: activityRuntime,
-            updateController: updateController
+            updateController: updateController,
+            workbenchStore: workbenchStore,
+            calendarController: calendarController
         )
         settingsWindowController = settings
         activityRuntime.onOpenSettings = { [weak settings] in settings?.openSettings() }
+
         store.start()
         activityRuntime.start()
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            BrandAnnouncementController.shared.presentOnLaunch { [preferences = self.preferences] in preferences.copy }
+        calendarController.start()
+
+        if isGoudanPreview {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self else { return }
+                self.settingsWindowController?.openSettings(page: .calendar)
+                self.calendarController.openCalendar(pinned: false, awaitFirstEntry: true)
+            }
         }
     }
 
@@ -92,6 +109,7 @@ final class QuotaViewAppDelegate: NSObject, NSApplicationDelegate {
 
         isPreparingTermination = true
         BrandAnnouncementController.shared.stop()
+        calendarController.stop()
         Task {
             async let stopStatus: Void = store.stop()
             async let stopActivity: Void = activityRuntime.stop()

@@ -732,7 +732,7 @@ final class AppPreferences: ObservableObject {
         cardShowsDuration = defaults.storedBool(forKey: "island.card.duration", defaultValue: true)
         cardShowsModel = defaults.storedBool(forKey: "island.card.model", defaultValue: true)
         codexIslandPrivacy = defaults.bool(forKey: "island.privacyMode")
-        islandFloatingUsageEnabled = defaults.object(forKey: "island.floatingUsageEnabled") as? Bool ?? true
+        islandFloatingUsageEnabled = defaults.object(forKey: "island.floatingUsageEnabled") as? Bool ?? false
         islandGlassDegree = IslandGlassDegree.normalized((defaults.object(forKey: "island.glassDegree") as? Double) ?? IslandGlassDegree.defaultValue)
         islandGlassTint = IslandGlassTint.normalized((defaults.object(forKey: "island.glassTint") as? Double) ?? IslandGlassTint.defaultValue)
         islandMaterial = IslandMaterial(rawValue: defaults.string(forKey: "island.material") ?? "") ?? .liquidGlass

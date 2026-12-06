@@ -38,8 +38,8 @@ struct ClaudeCodeConnectionSettings: View {
             NativeSettingsDivider()
             NativeSettingsConnectionDetails(copy: copy, isExpanded: $connectionDetailsExpanded) {
                 NativeSettingsNote(text: copy.text(
-                    "启用后在 settings.json 中添加 QuotaView 的 Hook，首次修改前自动备份。停用时只移除这些条目，恢复原有状态栏。任务与会话记录仅在本机读取。",
-                    "Adds QuotaView hooks to settings.json with a backup before the first change. Disabling removes only these entries and restores your status line. Tasks and transcripts are read locally."
+                    "启用后在 settings.json 中添加 GOUDANview 的 Hook，首次修改前自动备份。停用时只移除这些条目，恢复原有状态栏。任务与会话记录仅在本机读取。",
+                    "Adds GOUDANview hooks to settings.json with a backup before the first change. Disabling removes only these entries and restores your status line. Tasks and transcripts are read locally."
                 ), horizontalPadding: 0)
             }
         }

@@ -1,0 +1,666 @@
+import AppKit
+import Combine
+import SwiftUI
+
+private final class GOUDANCalendarPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    // Keep macOS 26 Liquid Glass at full optical vibrancy even when hovered
+    // without activating the application (same technique as IslandNotchPanel).
+    @objc(_hasKeyAppearance)
+    private nonisolated func calendarInternalKeyAppearance() -> Bool { true }
+
+    @objc(_hasActiveAppearance)
+    private nonisolated func calendarActiveAppearance() -> Bool { true }
+
+    @objc(_hasActiveAppearanceIgnoringKeyFocus)
+    private nonisolated func calendarActiveAppearanceIgnoringKeyFocus() -> Bool { true }
+}
+
+private struct GOUDANCalendarHostRootView: View {
+    @ObservedObject var model: CalendarWorkbenchV5Model
+    @ObservedObject var workbenchStore: GOUDANWorkbenchStore
+    let outerInset: CGFloat
+    let onAppearanceChange: (V5AppearancePreference) -> Void
+    let onClose: () -> Void
+    let onManagePrompts: () -> Void
+
+    var body: some View {
+        let promptBar = GOUDANQuickPromptBar(
+            store: workbenchStore,
+            onPromptCopied: {},
+            onManagePrompts: onManagePrompts
+        )
+        CalendarWorkbenchV5View(
+            model: model,
+            onAppearanceChange: onAppearanceChange,
+            onClose: onClose,
+            bottomPromptBar: AnyView(promptBar),
+            glassStyle: workbenchStore.calendarGlassStyle,
+            glassTintOpacity: workbenchStore.calendarGlassOpacity,
+            syncAppearanceOnAppear: false
+        )
+        .padding(outerInset)
+        .background(Color.clear)
+    }
+}
+
+private final class GOUDANCalendarHoverContainer: NSView {
+    let onPointerEntered: () -> Void
+    let onPointerExited: () -> Void
+
+    init(
+        frame: NSRect,
+        onPointerEntered: @escaping () -> Void,
+        onPointerExited: @escaping () -> Void
+    ) {
+        self.onPointerEntered = onPointerEntered
+        self.onPointerExited = onPointerExited
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onPointerEntered() }
+    override func mouseExited(with event: NSEvent) { onPointerExited() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Owns GOUDANview's single menu-bar calendar icon and the V5 Liquid Glass
+/// Calendar + Quick-Prompt Workbench panel.
+///
+/// Appearance and glass opacity are owned exclusively by `GOUDANWorkbenchStore`
+/// (completely decoupled from the top notch island's appearance/glass controls).
+@MainActor
+final class GOUDANCalendarController: NSObject, NSMenuDelegate {
+    let store: GOUDANWorkbenchStore
+    private let onOpenSettings: (IslandSettingsPage?) -> Void
+
+    private var calendarStatusItem: NSStatusItem?
+    private var activeContextMenu: NSMenu?
+    private var calendarPanel: NSPanel?
+    private var calendarModel: CalendarWorkbenchV5Model?
+    private var outsideClickMonitor: Any?
+    private var hoverPollTimer: Timer?
+    private var hoverOpenWorkItem: DispatchWorkItem?
+    private var hoverCloseWorkItem: DispatchWorkItem?
+    private var midnightWorkItem: DispatchWorkItem?
+    private var pointerInsideStatus = false
+    private var hoverDismissArmed = false
+    private var awaitingFirstPointerEntry = false
+    private var isExplicitlyPinned = false
+    private var cancellables = Set<AnyCancellable>()
+
+    // Shadow radius 12 + y-offset 5 decays to 0 within ~35pt; 42pt inset guarantees
+    // zero hard clipping on all four edges of the borderless NSPanel.
+    private let outerGlassInset: CGFloat = 42
+    private let panelSize = NSSize(width: 1060 + 84, height: 713 + 84)
+
+    init(
+        store: GOUDANWorkbenchStore,
+        onOpenSettings: @escaping (IslandSettingsPage?) -> Void
+    ) {
+        self.store = store
+        self.onOpenSettings = onOpenSettings
+        super.init()
+    }
+
+    func start() {
+        setupStatusItem()
+        startHoverPolling()
+        observeCalendarAppearance()
+        scheduleMidnightRefresh()
+    }
+
+    func stop() {
+        hoverPollTimer?.invalidate()
+        hoverPollTimer = nil
+        hoverOpenWorkItem?.cancel()
+        hoverCloseWorkItem?.cancel()
+        midnightWorkItem?.cancel()
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+        store.saveImmediately()
+    }
+
+    func reloadModelFromStore() {
+        calendarModel?.replaceLegacyTasks(store.tasks, metadata: store.v5Metadata)
+    }
+
+    // MARK: - Single Menu Bar Status Item
+
+    private var calendarAnchorRect: NSRect? {
+        guard let button = calendarStatusItem?.button, let window = button.window else { return nil }
+        let rectInWindow = button.convert(button.bounds, to: nil)
+        return window.convertToScreen(rectInWindow)
+    }
+
+    private func setupStatusItem() {
+        guard calendarStatusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = makeCalendarGlyphImage()
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleProportionallyDown
+            button.target = self
+            button.action = #selector(handleCalendarStatusClick(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "GOUDANview 日历与快捷提示词（悬停速览 · 移开收回 · 左键固定 · 右键菜单）"
+            button.setAccessibilityLabel("GOUDANview 日历与快捷提示词")
+        }
+        calendarStatusItem = item
+    }
+
+    private func makeCalendarGlyphImage() -> NSImage {
+        let size: CGFloat = 18
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+
+            let outerRect = NSRect(x: 2.0, y: 2.0, width: 14.0, height: 14.0)
+            let outline = NSBezierPath(roundedRect: outerRect, xRadius: 3.0, yRadius: 3.0)
+            outline.lineWidth = 1.35
+            outline.stroke()
+
+            let divider = NSBezierPath()
+            divider.move(to: NSPoint(x: outerRect.minX, y: outerRect.maxY - 4.0))
+            divider.line(to: NSPoint(x: outerRect.maxX, y: outerRect.maxY - 4.0))
+            divider.lineWidth = 1.25
+            divider.stroke()
+
+            let cols: [CGFloat] = [4.4, 8.1, 11.8]
+            let rows: [CGFloat] = [8.2, 4.7]
+            for y in rows {
+                for x in cols {
+                    let dot = NSRect(x: x, y: y, width: 2.1, height: 2.1)
+                    NSBezierPath(roundedRect: dot, xRadius: 0.6, yRadius: 0.6).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    @objc private func handleCalendarStatusClick(_ sender: NSStatusBarButton) {
+        guard let event = NSApp.currentEvent else { return }
+        hoverOpenWorkItem?.cancel()
+        if event.type == .rightMouseUp {
+            dismissCalendar(animated: false)
+            showContextMenu(from: sender)
+        } else {
+            toggleCalendarPinned()
+        }
+    }
+
+    // MARK: - Right-click Native Context Menu
+
+    private func showContextMenu(from button: NSStatusBarButton) {
+        guard activeContextMenu == nil, let statusItem = calendarStatusItem else { return }
+        let menu = makeContextMenu()
+        menu.delegate = self
+        activeContextMenu = menu
+        statusItem.menu = menu
+        DispatchQueue.main.async { [weak self, weak button, weak menu] in
+            guard let self, let button, let menu, self.activeContextMenu === menu else { return }
+            button.performClick(nil)
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === activeContextMenu else { return }
+        DispatchQueue.main.async { [weak self, weak menu] in
+            guard let self, self.activeContextMenu === menu else { return }
+            self.calendarStatusItem?.menu = nil
+            self.activeContextMenu = nil
+        }
+    }
+
+    private func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let quickPrompts = store.quickMenuPrompts
+        if quickPrompts.isEmpty {
+            let empty = NSMenuItem(title: "尚未添加快捷提示词", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for prompt in quickPrompts {
+                let item = NSMenuItem(title: prompt.title, action: #selector(copyPromptFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = prompt.id.uuidString
+                item.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+        }
+
+        menu.addItem(.separator())
+
+        let allItem = NSMenuItem(title: "全部提示词", action: nil, keyEquivalent: "")
+        allItem.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: nil)
+        allItem.submenu = makeAllPromptsSubmenu()
+        menu.addItem(allItem)
+
+        menu.addItem(.separator())
+
+        let openCalendarItem = NSMenuItem(title: "打开月历与待办", action: #selector(openCalendarPinnedFromMenu), keyEquivalent: "")
+        openCalendarItem.target = self
+        openCalendarItem.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        menu.addItem(openCalendarItem)
+
+        let managePromptsItem = NSMenuItem(title: "管理快捷提示词…", action: #selector(openPromptSettingsFromMenu), keyEquivalent: "")
+        managePromptsItem.target = self
+        managePromptsItem.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
+        menu.addItem(managePromptsItem)
+
+        let settingsItem = NSMenuItem(title: "GOUDANview 设置…", action: #selector(openSettingsFromMenu), keyEquivalent: ",")
+        settingsItem.target = self
+        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "退出 GOUDANview", action: #selector(quitAppFromMenu), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        return menu
+    }
+
+    private func makeAllPromptsSubmenu() -> NSMenu {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let valid = store.prompts.filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if valid.isEmpty {
+            let empty = NSMenuItem(title: "暂无提示词", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            submenu.addItem(empty)
+            return submenu
+        }
+
+        let grouped = Dictionary(grouping: valid) {
+            let group = $0.group.trimmingCharacters(in: .whitespacesAndNewlines)
+            return group.isEmpty ? "未分组" : group
+        }
+        for groupName in grouped.keys.sorted() {
+            let groupItem = NSMenuItem(title: groupName, action: nil, keyEquivalent: "")
+            groupItem.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+            let groupSubmenu = NSMenu()
+            groupSubmenu.autoenablesItems = false
+            for prompt in grouped[groupName, default: []].sorted(by: { $0.sortOrder < $1.sortOrder }) {
+                let pItem = NSMenuItem(title: prompt.title, action: #selector(copyPromptFromMenu(_:)), keyEquivalent: "")
+                pItem.target = self
+                pItem.representedObject = prompt.id.uuidString
+                groupSubmenu.addItem(pItem)
+            }
+            groupItem.submenu = groupSubmenu
+            submenu.addItem(groupItem)
+        }
+        return submenu
+    }
+
+    @objc private func copyPromptFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let id = UUID(uuidString: raw),
+              let prompt = store.prompts.first(where: { $0.id == id }) else { return }
+        store.copyPrompt(prompt)
+    }
+
+    @objc private func openCalendarPinnedFromMenu() { openCalendar(pinned: true) }
+    @objc private func openPromptSettingsFromMenu() { onOpenSettings(.prompts) }
+    @objc private func openSettingsFromMenu() { onOpenSettings(nil) }
+    @objc private func quitAppFromMenu() { NSApp.terminate(nil) }
+
+    // MARK: - Bulletproof Hover Open & Auto-Dismiss
+
+    private func startHoverPolling() {
+        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.pollStatusHover() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hoverPollTimer = timer
+    }
+
+    private func isPointerInsideVisibleCalendar(_ pointer: NSPoint) -> Bool {
+        guard let panel = calendarPanel, panel.isVisible else { return false }
+        let visibleGlass = panel.frame.insetBy(dx: outerGlassInset, dy: outerGlassInset)
+        if visibleGlass.contains(pointer) {
+            return true
+        }
+        // Narrow vertical corridor from menu bar icon down to the glass top edge
+        // so gliding down into the calendar never flickers or dismisses early.
+        if let anchor = calendarAnchorRect {
+            let bridgeMinY = min(visibleGlass.maxY, anchor.minY)
+            let bridgeMaxY = max(visibleGlass.maxY, anchor.minY) + 4
+            let bridge = NSRect(
+                x: anchor.minX - 24,
+                y: bridgeMinY,
+                width: anchor.width + 48,
+                height: max(8, bridgeMaxY - bridgeMinY)
+            )
+            if bridge.contains(pointer) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func isEditingTextInCalendar() -> Bool {
+        guard let panel = calendarPanel, panel.isKeyWindow else { return false }
+        return panel.firstResponder is NSTextView
+    }
+
+    private func pollStatusHover() {
+        guard activeContextMenu == nil else { return }
+        let pointer = NSEvent.mouseLocation
+        let inStatus = calendarAnchorRect?.insetBy(dx: -4, dy: -4).contains(pointer) ?? false
+        let inVisibleCalendar = isPointerInsideVisibleCalendar(pointer)
+        let inRegion = inStatus || inVisibleCalendar
+
+        // 1. Trigger hover-open when entering the menu bar calendar icon
+        if inStatus && !pointerInsideStatus {
+            pointerInsideStatus = true
+            hoverCloseWorkItem?.cancel()
+            hoverCloseWorkItem = nil
+            if calendarPanel?.isVisible != true {
+                hoverOpenWorkItem?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    let nowPointer = NSEvent.mouseLocation
+                    let stillInStatus = self.calendarAnchorRect?.insetBy(dx: -4, dy: -4).contains(nowPointer) ?? false
+                    guard stillInStatus else { return }
+                    self.openCalendar(pinned: false)
+                }
+                hoverOpenWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+            }
+        } else if !inStatus && pointerInsideStatus {
+            pointerInsideStatus = false
+            hoverOpenWorkItem?.cancel()
+            hoverOpenWorkItem = nil
+        }
+
+        // 2. Manage auto-dismiss whenever the panel is visible in hover mode
+        guard let panel = calendarPanel, panel.isVisible else { return }
+
+        if inRegion {
+            awaitingFirstPointerEntry = false
+            hoverCloseWorkItem?.cancel()
+            hoverCloseWorkItem = nil
+            return
+        }
+
+        // Pointer is outside the visible glass card & menu bar icon.
+        guard hoverDismissArmed, !isExplicitlyPinned, !awaitingFirstPointerEntry else { return }
+        guard !isEditingTextInCalendar() else { return }
+
+        if hoverCloseWorkItem == nil {
+            scheduleHoverClose()
+        }
+    }
+
+    private func scheduleHoverClose() {
+        hoverCloseWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverCloseWorkItem = nil
+            guard self.hoverDismissArmed,
+                  !self.isExplicitlyPinned,
+                  !self.awaitingFirstPointerEntry,
+                  !self.isEditingTextInCalendar(),
+                  let panel = self.calendarPanel,
+                  panel.isVisible else { return }
+            let pointer = NSEvent.mouseLocation
+            let inStatus = self.calendarAnchorRect?.insetBy(dx: -4, dy: -4).contains(pointer) ?? false
+            if inStatus || self.isPointerInsideVisibleCalendar(pointer) {
+                return
+            }
+            self.dismissCalendar(animated: true)
+        }
+        hoverCloseWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20, execute: work)
+    }
+
+    func toggleCalendarPinned() {
+        if calendarPanel?.isVisible == true && isExplicitlyPinned {
+            dismissCalendar(animated: true)
+            return
+        }
+        openCalendar(pinned: true)
+    }
+
+    func openCalendar(pinned: Bool, awaitFirstEntry: Bool = false) {
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+
+        if pinned {
+            isExplicitlyPinned = true
+            hoverDismissArmed = false
+            awaitingFirstPointerEntry = false
+        } else {
+            isExplicitlyPinned = false
+            hoverDismissArmed = true
+            awaitingFirstPointerEntry = awaitFirstEntry
+        }
+
+        ensureCalendarPanel()
+        calendarModel?.refreshToday()
+        guard let panel = calendarPanel else { return }
+
+        if !panel.isVisible {
+            panel.alphaValue = 1
+            positionPanel(panel)
+        }
+        if pinned {
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            panel.orderFront(nil)
+        }
+    }
+
+    func dismissCalendar(animated: Bool) {
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        hoverDismissArmed = false
+        awaitingFirstPointerEntry = false
+        isExplicitlyPinned = false
+
+        guard let panel = calendarPanel, panel.isVisible else { return }
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.14
+                panel.animator().alphaValue = 0
+            }, completionHandler: { [weak panel] in
+                Task { @MainActor in
+                    panel?.orderOut(nil)
+                    panel?.alphaValue = 1
+                }
+            })
+        } else {
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+        }
+    }
+
+    private func positionPanel(_ panel: NSPanel) {
+        let gap: CGFloat = -outerGlassInset + 6
+        if let anchor = calendarAnchorRect,
+           let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main {
+            let frame = CalendarPanelPositioning.frame(
+                panelSize: panel.frame.size,
+                anchor: anchor,
+                visibleFrame: screen.visibleFrame,
+                menuBarGap: gap
+            )
+            panel.setFrameOrigin(frame.origin)
+        } else if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            let fallbackAnchor = NSRect(x: visible.midX, y: visible.maxY, width: 0, height: 0)
+            panel.setFrameOrigin(CalendarPanelPositioning.frame(
+                panelSize: panel.frame.size,
+                anchor: fallbackAnchor,
+                visibleFrame: visible,
+                menuBarGap: gap
+            ).origin)
+        }
+    }
+
+    // MARK: - Panel Construction
+
+    private func ensureCalendarPanel() {
+        guard calendarPanel == nil else { return }
+
+        applyCalendarAppearance(store.calendarAppearance)
+
+        let model: CalendarWorkbenchV5Model
+        if store.isPreviewMode {
+            model = CalendarWorkbenchV5Model(tasks: nil, metadata: [:], longList: false)
+        } else {
+            model = CalendarWorkbenchV5Model(
+                tasks: store.tasks,
+                metadata: store.v5Metadata
+            )
+            model.onMutation = { [weak self] updatedTasks, updatedMeta in
+                self?.store.applyCalendarMutation(tasks: updatedTasks, metadata: updatedMeta)
+            }
+        }
+        calendarModel = model
+
+        let rootView = GOUDANCalendarHostRootView(
+            model: model,
+            workbenchStore: store,
+            outerInset: outerGlassInset,
+            onAppearanceChange: { [weak self] pref in
+                self?.store.setCalendarAppearance(pref)
+            },
+            onClose: { [weak self] in
+                self?.dismissCalendar(animated: true)
+            },
+            onManagePrompts: { [weak self] in
+                self?.dismissCalendar(animated: false)
+                self?.onOpenSettings(.prompts)
+            }
+        )
+
+        let hosting = NSHostingView(rootView: rootView)
+        let contentRect = NSRect(origin: .zero, size: panelSize)
+        let panel = GOUDANCalendarPanel(
+            contentRect: contentRect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        if #available(macOS 26.0, *) {
+            panel.hasShadow = false
+        } else {
+            panel.hasShadow = true
+        }
+        panel.isFloatingPanel = true
+        panel.level = .statusBar
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = false
+        panel.animationBehavior = .utilityWindow
+        panel.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
+        panel.contentView = makeLiquidGlassHoverContainer(frame: contentRect, contentView: hosting)
+        calendarPanel = panel
+        applyCalendarAppearance(store.calendarAppearance)
+
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak panel] _ in
+            DispatchQueue.main.async {
+                guard let self, self.calendarPanel === panel, let panel, panel.isVisible else { return }
+                let pointer = NSEvent.mouseLocation
+                if let anchor = self.calendarAnchorRect, anchor.insetBy(dx: -4, dy: -4).contains(pointer) {
+                    return
+                }
+                if !self.isPointerInsideVisibleCalendar(pointer) {
+                    self.dismissCalendar(animated: true)
+                }
+            }
+        }
+    }
+
+    private func makeLiquidGlassHoverContainer(frame: NSRect, contentView: NSView) -> NSView {
+        let container = GOUDANCalendarHoverContainer(
+            frame: frame,
+            onPointerEntered: { [weak self] in
+                self?.awaitingFirstPointerEntry = false
+                self?.hoverCloseWorkItem?.cancel()
+                self?.hoverCloseWorkItem = nil
+            },
+            onPointerExited: { [weak self] in
+                self?.pollStatusHover()
+            }
+        )
+        container.wantsLayer = true
+        container.layer?.masksToBounds = false
+
+        contentView.frame = container.bounds
+        contentView.autoresizingMask = [.width, .height]
+        contentView.wantsLayer = true
+        contentView.layer?.backgroundColor = .clear
+        container.addSubview(contentView)
+        return container
+    }
+
+    // MARK: - Independent Calendar Appearance (Decoupled from Island)
+
+    private func observeCalendarAppearance() {
+        store.$calendarAppearance
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] appearance in
+                self?.applyCalendarAppearance(appearance)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func applyCalendarAppearance(_ appearance: V5AppearancePreference) {
+        if UserDefaults.standard.string(forKey: "calendarWorkbenchV5Appearance") != appearance.rawValue {
+            UserDefaults.standard.set(appearance.rawValue, forKey: "calendarWorkbenchV5Appearance")
+        }
+        guard let panel = calendarPanel else { return }
+        switch appearance {
+        case .light: panel.appearance = NSAppearance(named: .aqua)
+        case .dark: panel.appearance = NSAppearance(named: .darkAqua)
+        case .system: panel.appearance = nil
+        }
+        panel.contentView?.needsDisplay = true
+    }
+
+    private func scheduleMidnightRefresh() {
+        midnightWorkItem?.cancel()
+        let calendar = Calendar.autoupdatingCurrent
+        let now = Date()
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+            ?? now.addingTimeInterval(24 * 3600)
+        let work = DispatchWorkItem { [weak self] in
+            self?.calendarModel?.refreshToday()
+            self?.scheduleMidnightRefresh()
+        }
+        midnightWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(1, tomorrow.timeIntervalSince(now) + 1), execute: work)
+    }
+}

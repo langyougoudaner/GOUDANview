@@ -254,8 +254,15 @@ private struct CodexActivityTimingControl: View {
     }
 }
 
+private struct SettingsDetailIconSizeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = SettingsLayoutMetrics.detailIconSize
+}
+
 extension EnvironmentValues {
-    @Entry var settingsDetailIconSize: CGFloat = SettingsLayoutMetrics.detailIconSize
+    var settingsDetailIconSize: CGFloat {
+        get { self[SettingsDetailIconSizeKey.self] }
+        set { self[SettingsDetailIconSizeKey.self] = newValue }
+    }
 }
 
 private struct SettingsDetailIcon: View {

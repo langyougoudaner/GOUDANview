@@ -25,11 +25,7 @@ let package = Package(
         .executable(name: "QuotaViewProbe", targets: ["QuotaViewProbe"])
     ],
     dependencies: [
-        .package(url: "https://github.com/jpsim/Yams", exact: "6.2.2"),
-        .package(
-            url: "https://github.com/sparkle-project/Sparkle",
-            exact: "2.9.2"
-        )
+        .package(url: "https://github.com/jpsim/Yams", exact: "6.2.2")
     ],
     targets: [
         .target(
@@ -51,21 +47,23 @@ let package = Package(
                 .product(name: "Yams", package: "Yams"),
                 "QuotaViewCore",
                 "QuotaViewWidgetContract",
-                "QuotaViewActivityHookSupport",
-                .product(name: "Sparkle", package: "Sparkle")
+                "QuotaViewActivityHookSupport"
+            ],
+            exclude: [
+                "Resources/QuotaViewFeedbackQQ.jpg"
             ],
             resources: [
                 .copy("Resources/CodexActivityRippleGlowShader.txt"),
                 .copy("Resources/CodexActivityStateSmokeShader.txt"),
                 .copy("Resources/CodexProviderIcon.png"),
                 .copy("Resources/QuotaViewAppIcon.png"),
+                .copy("Resources/GOUDANviewAppIcon.png"),
                 .process("Resources/AppTranslations.json"),
                 .copy("Resources/CodexAgentAvatars"),
-                .copy("Resources/QuotaViewFeedbackQQ.jpg"),
-                .process("Resources/ProviderIcons.xcassets"),
+                .copy("Resources/ProviderIcons.xcassets"),
                 .copy("Resources/ProviderIconNotices.txt"),
                 .copy("Resources/YamsNotices.txt"),
-                .process("Resources/SettingsIslandPreview.xcassets")
+                .copy("Resources/SettingsIslandPreview.xcassets")
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

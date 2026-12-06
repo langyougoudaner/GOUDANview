@@ -504,7 +504,7 @@ struct AgentIntegrationSettings<Details: View>: View {
                 Text(copy.text("在灵动岛确认即可发送前台原题的答案。后台题可跳转到原会话。", "Confirm in the island to send an answer to the visible Codex question. For background questions, open the original chat."))
             }
             if state != .approvalsOnly && state != .approvalsAndForegroundQuestions {
-                Text(copy.text("命令审批需要 Codex 授权 QuotaView 的 Hook。", "Command approvals require Codex to authorize the QuotaView hook."))
+                Text(copy.text("命令审批需要 Codex 授权 GOUDANview 的 Hook。", "Command approvals require Codex to authorize the GOUDANview hook."))
                 switch codex.hookConnectionStatus {
                 case .notInstalled: Button(copy.text("启用 Hook", "Enable Hooks")) { codex.enableCompatibilityHook() }
                 case .installedNeedsRestart, .awaitingTrust: Button(copy.text("授权连接", "Authorize")) { codex.openCodexSecurityReview() }
@@ -678,8 +678,8 @@ struct AgentIntegrationSettings<Details: View>: View {
         case .missingInstallation: copy.text("请先安装并启动一次该 Agent，再重试。", "Install and open the agent once, then retry.")
         case .invalidConfiguration: copy.text("无法安全更新配置。请检查配置格式与文件权限。", "Could not safely update the configuration. Check its format and file permissions.")
         case .configurationChanged: copy.text("配置正在被其他程序修改，请稍后重试。", "Another application changed the configuration. Retry shortly.")
-        case .missingHelper: copy.text("连接组件缺失，请重新安装 QuotaView。", "The connection helper is missing. Reinstall QuotaView.")
-        case .listenerUnavailable: copy.text("本地连接未能启动，请退出其他同渠道 QuotaView 后重试。", "The local listener could not start. Quit other copies of this QuotaView channel and retry.")
+        case .missingHelper: copy.text("连接组件缺失，请重新安装 GOUDANview。", "The connection helper is missing. Reinstall GOUDANview.")
+        case .listenerUnavailable: copy.text("本地连接未能启动，请退出其他同渠道 GOUDANview 后重试。", "The local listener could not start. Quit other copies of this GOUDANview channel and retry.")
         case nil: copy.text("连接未完成，请重试。", "Setup did not finish. Please retry.")
         }
     }
@@ -687,7 +687,7 @@ struct AgentIntegrationSettings<Details: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             if runtime.provider == .antigravity {
                 NativeSettingsRow(title: "Antigravity CLI (agy)",
-                    subtitle: copy.text("安装后可在后台刷新额度。未安装时从桌面端读取。", "Install to refresh quotas in the background. Without agy, QuotaView reads from the desktop app.")) {
+                    subtitle: copy.text("安装后可在后台刷新额度。未安装时从桌面端读取。", "Install to refresh quotas in the background. Without agy, GOUDANview reads from the desktop app.")) {
                     switch runtime.agyInstallation {
                     case .installed:
                         Text(copy.text("已安装", "Installed")).font(.caption).foregroundStyle(.secondary)
@@ -796,7 +796,7 @@ private struct ConversationAccessibilitySettings: View {
         NativeSettingsCard {
             NativeSettingsRow(title: title,
                 subtitle: copy.text("辅助功能用于回答 Codex 前台原题、跳转 DSH 和 Antigravity 对话，以及读取 Antigravity 额度。",
-                                    "Accessibility lets QuotaView answer visible Codex questions, open DSH and Antigravity conversations, and read Antigravity quotas."),
+                                    "Accessibility lets GOUDANview answer visible Codex questions, open DSH and Antigravity conversations, and read Antigravity quotas."),
                 symbol: "accessibility") {
                 HStack(spacing: 8) {
                     Text(status).font(.caption).foregroundStyle(.secondary)
@@ -810,7 +810,7 @@ private struct ConversationAccessibilitySettings: View {
                 if let permission = automation[app] {
                     NativeSettingsDivider()
                     NativeSettingsRow(title: app == .terminal ? "Terminal" : "iTerm2",
-                        subtitle: copy.text("自动化权限用于切换到运行 Claude Code 的标签页。", "Automation lets QuotaView select the tab running Claude Code."),
+                        subtitle: copy.text("自动化权限用于切换到运行 Claude Code 的标签页。", "Automation lets GOUDANview select the tab running Claude Code."),
                         symbol: "terminal") {
                         if requesting == app {
                             ProgressView().controlSize(.small)

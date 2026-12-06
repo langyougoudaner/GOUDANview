@@ -2,26 +2,49 @@ import AppKit
 import SwiftUI
 
 @MainActor
+final class GOUDANSettingsPageRouter: ObservableObject {
+    @Published var requestedPage: IslandSettingsPage?
+
+    func navigate(to page: IslandSettingsPage) {
+        requestedPage = page
+    }
+
+    func clear() {
+        requestedPage = nil
+    }
+}
+
+@MainActor
 final class QuotaViewSettingsWindowController {
     private let store: CodexStatusStore
     private let preferences: AppPreferences
     private let activityRuntime: CodexActivityRuntime
     private let updateController: AppUpdateController
+    private let workbenchStore: GOUDANWorkbenchStore
+    private let calendarController: GOUDANCalendarController
+    let pageRouter = GOUDANSettingsPageRouter()
     private var settingsWindowController: NSWindowController?
 
     init(
         store: CodexStatusStore,
         preferences: AppPreferences,
         activityRuntime: CodexActivityRuntime,
-        updateController: AppUpdateController
+        updateController: AppUpdateController,
+        workbenchStore: GOUDANWorkbenchStore,
+        calendarController: GOUDANCalendarController
     ) {
         self.store = store
         self.preferences = preferences
         self.activityRuntime = activityRuntime
         self.updateController = updateController
+        self.workbenchStore = workbenchStore
+        self.calendarController = calendarController
     }
 
-    func openSettings() {
+    func openSettings(page: IslandSettingsPage? = nil) {
+        if let page {
+            pageRouter.navigate(to: page)
+        }
         if let settingsWindowController {
             settingsWindowController.showWindow(nil)
             settingsWindowController.window?.makeKeyAndOrderFront(nil)
@@ -30,7 +53,10 @@ final class QuotaViewSettingsWindowController {
                 store: store,
                 preferences: preferences,
                 activityRuntime: activityRuntime,
-                updateController: updateController
+                updateController: updateController,
+                workbenchStore: workbenchStore,
+                calendarController: calendarController,
+                pageRouter: pageRouter
             )
             let hostingController = NSHostingController(
                 rootView: rootView
@@ -39,8 +65,8 @@ final class QuotaViewSettingsWindowController {
                 contentViewController: hostingController
             )
             window.title = preferences.copy.text(
-                "QuotaView 设置",
-                "QuotaView Settings"
+                "GOUDANview 设置",
+                "GOUDANview Settings"
             )
             window.styleMask = [
                 .titled,
@@ -50,7 +76,7 @@ final class QuotaViewSettingsWindowController {
                 .fullSizeContentView
             ]
             SettingsWindowMetrics.configureTitlebar(of: window)
-            window.isMovableByWindowBackground = true
+            window.isMovableByWindowBackground = false
             SettingsWindowMetrics.applyOuterShape(to: window)
             SettingsWindowMetrics.applySizingPolicy(to: window)
             window.setContentSize(
@@ -74,13 +100,19 @@ private struct QuotaViewSettingsWindowRoot: View {
     @ObservedObject var preferences: AppPreferences
     @ObservedObject var activityRuntime: CodexActivityRuntime
     @ObservedObject var updateController: AppUpdateController
+    @ObservedObject var workbenchStore: GOUDANWorkbenchStore
+    let calendarController: GOUDANCalendarController
+    @ObservedObject var pageRouter: GOUDANSettingsPageRouter
 
     var body: some View {
         SettingsView(
             store: store,
             preferences: preferences,
             activityRuntime: activityRuntime,
-            updateController: updateController
+            updateController: updateController,
+            workbenchStore: workbenchStore,
+            calendarController: calendarController,
+            pageRouter: pageRouter
         )
         .environment(\.locale, preferences.locale)
     }

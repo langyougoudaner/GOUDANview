@@ -810,25 +810,31 @@ enum IslandProviderIcon {
         Bundle.main
         #endif
     }
+    private static var assetCatalogBundle: Bundle {
+        if Bundle.main.url(forResource: "Assets", withExtension: "car") != nil {
+            return Bundle.main
+        }
+        return bundle
+    }
     static let image = bundle.url(forResource: "CodexProviderIcon", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
-    static let codexMark = bundle.image(forResource: NSImage.Name("CodexProviderMark"))
-    static let claudeImage = bundle.image(forResource: NSImage.Name("ClaudeProviderIcon"))
-    static let claudeApplicationIcon = bundle.image(forResource: NSImage.Name("ClaudeApplicationIcon"))
-    private static let dshBrandMark = bundle.image(forResource: NSImage.Name("DSHProviderMark"))
-    private static let kimiApplicationIcon = bundle.image(forResource: NSImage.Name("KimiCodeProviderIcon"))
-    private static let antigravityIcon = bundle.image(forResource: NSImage.Name("AntigravityApplicationIcon"))
+    static let codexMark = assetCatalogBundle.image(forResource: NSImage.Name("CodexProviderMark"))
+    static let claudeImage = assetCatalogBundle.image(forResource: NSImage.Name("ClaudeProviderIcon"))
+    static let claudeApplicationIcon = assetCatalogBundle.image(forResource: NSImage.Name("ClaudeApplicationIcon"))
+    private static let dshBrandMark = assetCatalogBundle.image(forResource: NSImage.Name("DSHProviderMark"))
+    private static let kimiApplicationIcon = assetCatalogBundle.image(forResource: NSImage.Name("KimiCodeProviderIcon"))
+    private static let antigravityIcon = assetCatalogBundle.image(forResource: NSImage.Name("AntigravityApplicationIcon"))
     static func settingsMark(for provider: IslandAgentProvider) -> NSImage? {
         switch provider {
         case .codex: image
         case .claudeCode: claudeApplicationIcon
         case .dsh: dshBrandMark
         case .kimiCode: kimiApplicationIcon
-        case .cursor: bundle.image(forResource: NSImage.Name("CursorProviderMark"))
-        case .geminiCLI: bundle.image(forResource: NSImage.Name("GeminiCLIProviderMark"))
+        case .cursor: assetCatalogBundle.image(forResource: NSImage.Name("CursorProviderMark"))
+        case .geminiCLI: assetCatalogBundle.image(forResource: NSImage.Name("GeminiCLIProviderMark"))
         case .antigravity: antigravityIcon
-        case .openCode: bundle.image(forResource: NSImage.Name("OpenCodeProviderMark"))
-        case .copilotCLI: bundle.image(forResource: NSImage.Name("CopilotCLIProviderMark"))
-        case .devinDesktop, .devinCLI: bundle.image(forResource: NSImage.Name("DevinProviderMark"))
+        case .openCode: assetCatalogBundle.image(forResource: NSImage.Name("OpenCodeProviderMark"))
+        case .copilotCLI: assetCatalogBundle.image(forResource: NSImage.Name("CopilotCLIProviderMark"))
+        case .devinDesktop, .devinCLI: assetCatalogBundle.image(forResource: NSImage.Name("DevinProviderMark"))
         }
     }
     static let dshImage = NSImage(systemSymbolName: "terminal.fill", accessibilityDescription: "DSH")

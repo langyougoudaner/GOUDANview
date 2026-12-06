@@ -3,7 +3,7 @@ import QuotaViewCore
 import SwiftUI
 
 enum IslandSettingsPage: String, CaseIterable, Identifiable {
-    case general, island, cards, usage, connections, proxy, feedback, about
+    case general, island, cards, usage, calendar, prompts, connections, proxy, about
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -11,9 +11,10 @@ enum IslandSettingsPage: String, CaseIterable, Identifiable {
         case .island: "sparkles.rectangle.stack.fill"
         case .cards: "rectangle.stack.fill"
         case .usage: "chart.bar.fill"
+        case .calendar: "calendar"
+        case .prompts: "text.bubble.fill"
         case .connections: "cpu.fill"
         case .proxy: "network"
-        case .feedback: "ladybug.fill"
         case .about: "info.circle.fill"
         }
     }
@@ -21,7 +22,8 @@ enum IslandSettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .island, .connections: .systemBlue
         case .usage: .systemPurple
-        case .feedback: .systemOrange
+        case .calendar: .systemTeal
+        case .prompts: .systemIndigo
         default: .systemGray
         }
     }
@@ -31,9 +33,10 @@ enum IslandSettingsPage: String, CaseIterable, Identifiable {
         case .island: copy.text("灵动岛", "Island")
         case .cards: copy.text("卡片设置", "Card settings")
         case .usage: copy.text("用量显示", "Usage display")
+        case .calendar: copy.text("日历与待办", "Calendar & Tasks")
+        case .prompts: copy.text("快捷提示词", "Quick Prompts")
         case .connections: copy.text("Agent 接入", "Agent integration")
         case .proxy: copy.text("网络代理", "Network proxy")
-        case .feedback: copy.text("Bug 反馈", "Bug feedback")
         case .about: copy.text("关于", "About")
         }
     }
@@ -87,6 +90,9 @@ struct SettingsView: View {
     @ObservedObject var preferences: AppPreferences
     @ObservedObject var activityRuntime: CodexActivityRuntime
     @ObservedObject var updateController: AppUpdateController
+    @ObservedObject var workbenchStore: GOUDANWorkbenchStore
+    let calendarController: GOUDANCalendarController
+    @ObservedObject var pageRouter: GOUDANSettingsPageRouter
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -96,7 +102,6 @@ struct SettingsView: View {
     @State private var proxySaveFailure: ProxyConnectionFailure?
     @State private var codexConnectionDetailsExpanded = false
     @State private var showsQuitConfirmation = false
-    @State private var showsFeedbackQRCode = false
     @State private var scrolledDestination: SettingsDestination?
     @State private var availableScreens = NSScreen.screens
 
@@ -121,6 +126,11 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             availableScreens = NSScreen.screens
         }
+        .onReceive(pageRouter.$requestedPage.compactMap { $0 }) { page in
+            navigation.visit(.page(page))
+            focusedPage = page
+            pageRouter.clear()
+        }
         .environment(\.appLanguage, preferences.resolvedLanguage)
         .tint(Color(nsColor: .controlAccentColor))
         .buttonStyle(SettingsActionButtonStyle())
@@ -144,16 +154,13 @@ struct SettingsView: View {
             )
         )
         .ignoresSafeArea(.container, edges: .top)
-        .alert(copy.text("退出 QuotaView？", "Quit QuotaView?"), isPresented: $showsQuitConfirmation) {
+        .alert(copy.text("退出 GOUDANview？", "Quit GOUDANview?"), isPresented: $showsQuitConfirmation) {
             Button(copy.text("取消", "Cancel"), role: .cancel) {}
             Button(copy.text("退出", "Quit"), role: .destructive) {
                 NSApplication.shared.terminate(nil)
             }
         } message: {
-            Text(copy.text("Codex 任务会继续运行。", "Codex tasks will keep running."))
-        }
-        .sheet(isPresented: $showsFeedbackQRCode) {
-            feedbackQRCode { showsFeedbackQRCode = false }
+            Text(copy.text("正在运行的 AI 任务会继续在后台执行。", "Active AI tasks will keep running."))
         }
         .background {
             SettingsWindowConfigurator(glassAppearance: preferences.islandGlassAppearance) {
@@ -165,7 +172,7 @@ struct SettingsView: View {
     }
 
     private static let navigationGroups: [[IslandSettingsPage]] = [
-        [.general, .island, .cards, .usage], [.connections, .proxy], [.feedback, .about]
+        [.general, .island, .cards, .usage], [.calendar, .prompts], [.connections, .proxy], [.about]
     ]
 
     private var settingsSidebar: some View {
@@ -293,6 +300,8 @@ struct SettingsView: View {
             case .island: islandSettings
             case .cards: cardSettings
             case .usage: usageSettings
+            case .calendar: calendarSettings
+            case .prompts: promptsSettings
             case .connections:
                 connectionSettings(
                     selected: navigation.current.agent,
@@ -301,7 +310,6 @@ struct SettingsView: View {
                     detailsExpanded: $codexConnectionDetailsExpanded
                 ).environment(\.settingsDetailIconSize, SettingsLayoutMetrics.agentIconSize)
             case .proxy: proxySettings($proxyDraft: $proxyDraft, $proxySaveFailure: $proxySaveFailure)
-            case .feedback: feedbackSettings { showsFeedbackQRCode = true }
             case .about: aboutSettings
             }
         }
@@ -373,7 +381,7 @@ struct SettingsView: View {
     private var quitButton: some View {
         Button(role: .destructive) { showsQuitConfirmation = true } label: {
             HStack(spacing: 8) {
-                Text(copy.text("退出 QuotaView", "Quit QuotaView"))
+                Text(copy.text("退出 GOUDANview", "Quit GOUDANview"))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Image(systemName: "power")
@@ -471,7 +479,7 @@ private struct SettingsWindowConfigurator<Header: View>: NSViewRepresentable {
         window.styleMask.insert(.fullSizeContentView)
         SettingsWindowMetrics.applyAppearance(glassAppearance, to: window)
         SettingsWindowMetrics.configureTitlebar(of: window)
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
         SettingsWindowMetrics.applyOuterShape(to: window)
         window.hasShadow = true
         SettingsWindowMetrics.applySizingPolicy(to: window)

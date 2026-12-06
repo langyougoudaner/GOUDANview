@@ -164,8 +164,15 @@ private final class IslandChartScrollState: ObservableObject {
     }
 }
 
+private struct IslandUsageWheelEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
-    @Entry var islandUsageWheelEnabled = true
+    var islandUsageWheelEnabled: Bool {
+        get { self[IslandUsageWheelEnabledKey.self] }
+        set { self[IslandUsageWheelEnabledKey.self] = newValue }
+    }
 }
 
 @MainActor

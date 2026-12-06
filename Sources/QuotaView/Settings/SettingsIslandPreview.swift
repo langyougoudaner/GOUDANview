@@ -5,10 +5,13 @@ import SwiftUI
 /// Bundled Figma snapshots replace the settings page's live shader previews.
 private enum SettingsIslandPreviewAssets {
     static var bundle: Bundle {
+        if Bundle.main.url(forResource: "Assets", withExtension: "car") != nil {
+            return Bundle.main
+        }
         #if SWIFT_PACKAGE
-        Bundle.module
+        return Bundle.module
         #else
-        Bundle.main
+        return Bundle.main
         #endif
     }
 

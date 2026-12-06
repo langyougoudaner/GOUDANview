@@ -206,11 +206,12 @@ struct IslandNotchEarsShape: Shape {
 /// custom-path rasterization artifacts and corner specular pinpoints) paired
 /// with seamless pure-black top concave ears.
 struct IslandLiquidGlassShell: View {
-    let size: CGSize
-    let bottomRadius: CGFloat
+    var size: CGSize
+    var bottomRadius: CGFloat
     let degree: Double
     let tint: Double
     var compact: Bool = false
+    var compactMaskOpacity: Double? = nil
 
     var body: some View {
         let w = size.width
@@ -220,6 +221,7 @@ struct IslandLiquidGlassShell: View {
         let topOvershoot = max(bottomRadius, lip)
         let bodyShape = RoundedRectangle(cornerRadius: bottomRadius, style: .continuous)
         let stops = AppPreferences.IslandGlassDegree.gradientStops(degree, floorOpacity: tint)
+        let blackMaskOpacity = compactMaskOpacity ?? (compact ? 1 : 0)
 
         ZStack(alignment: .top) {
             Color.clear
@@ -253,7 +255,7 @@ struct IslandLiquidGlassShell: View {
 
             IslandNotchShape(bottomRadius: bottomRadius)
                 .fill(.black)
-                .opacity(compact ? 1 : 0)
+                .opacity(blackMaskOpacity)
                 .frame(width: w, height: h)
         }
         .frame(width: w, height: h, alignment: .top)
@@ -261,31 +263,47 @@ struct IslandLiquidGlassShell: View {
 }
 
 private enum IslandSurfaceMotion {
-    static let duration: Double = 0.38
-    static let contentDuration: Double = 0.23
-    static var animation: Animation { .timingCurve(0.22, 1, 0.36, 1, duration: duration) }
+    static let duration: Double = 0.42
+    static let collapseDuration: Double = 0.28
+    static let contentDuration: Double = 0.26
+    static var animation: Animation { .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration) }
     static var timingFunction: CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+        CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
     }
 }
 
-// Only this lightweight backdrop tree animates its layout. Task/approval content
-// and the native window keep their final frames throughout a transition.
+// Drives true per-frame geometry (width, height, bottomRadius, and compact crossfade)
+// at display refresh rate so macOS 26 `.glassEffect(.clear)` expands and collapses
+// gracefully with true circular corners and flush notch ears (zero squash, zero bounce).
 @MainActor
 private final class IslandGlassGeometry: ObservableObject {
     struct Value: Equatable {
         var rect: CGRect
         var radius: CGFloat
         var compact: Bool
+        var compactBlend: Double = 1.0
+
+        init(rect: CGRect, radius: CGFloat, compact: Bool, compactBlend: Double? = nil) {
+            self.rect = rect
+            self.radius = radius
+            self.compact = compact
+            self.compactBlend = compactBlend ?? (compact ? 1.0 : 0.0)
+        }
     }
     @Published private(set) var value: Value
     @Published private(set) var degree: Double
     @Published private(set) var tint: Double
     @Published private(set) var generation = 0
-    private var animationDeadline: CFTimeInterval = 0
+
+    private var frameTimer: Timer?
+    private var startTime: CFTimeInterval = 0
+    private var activeDuration: CFTimeInterval = 0
+    private var fromValue: Value?
+    private var targetValue: Value
 
     init(value: Value, degree: Double, tint: Double = AppPreferences.IslandGlassTint.defaultValue) {
         self.value = value
+        self.targetValue = value
         self.degree = degree
         self.tint = tint
     }
@@ -294,34 +312,98 @@ private final class IslandGlassGeometry: ObservableObject {
         if self.degree != degree { self.degree = degree }
         if self.tint != tint { self.tint = tint }
         if animated {
-            guard self.value != value else { return }
-            // Stable identity lets SwiftUI retarget from the current interpolated
-            // geometry, including an immediate reversal before the first ends.
-            animationDeadline = CACurrentMediaTime() + IslandSurfaceMotion.duration
-            withAnimation(IslandSurfaceMotion.animation) { self.value = value }
+            guard targetValue != value else { return }
+            fromValue = self.value
+            targetValue = value
+            startTime = CACurrentMediaTime()
+            activeDuration = value.compact ? IslandSurfaceMotion.collapseDuration : IslandSurfaceMotion.duration
+            startFrameTimer()
         } else {
-            let wasAnimating = animationDeadline > CACurrentMediaTime()
-            guard self.value != value || wasAnimating else { return }
-            animationDeadline = 0
+            // Do not abort an active smooth expand/collapse animation if a background
+            // poll refreshes with the same target value.
+            if frameTimer != nil && targetValue == value {
+                return
+            }
+            let wasAnimating = frameTimer != nil
+            stopFrameTimer()
+            guard self.value != value || targetValue != value || wasAnimating else { return }
+            targetValue = value
+            fromValue = nil
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 self.value = value
-                // Snap only when motion is explicitly disabled or the window
-                // geometry changes; normal page changes never reset identity.
                 if wasAnimating { generation &+= 1 }
             }
         }
     }
 
     func stop() {
-        guard animationDeadline > CACurrentMediaTime() else { return }
-        animationDeadline = 0
+        guard frameTimer != nil else { return }
+        stopFrameTimer()
+        fromValue = nil
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
-        withTransaction(transaction) { generation &+= 1 }
+        withTransaction(transaction) {
+            self.value = targetValue
+            generation &+= 1
+        }
     }
 
+    private func startFrameTimer() {
+        stopFrameTimer()
+        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.stepAnimation() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        frameTimer = timer
+        stepAnimation()
+    }
+
+    private func stopFrameTimer() {
+        frameTimer?.invalidate()
+        frameTimer = nil
+    }
+
+    private func stepAnimation() {
+        guard let from = fromValue else {
+            stopFrameTimer()
+            return
+        }
+        let elapsed = max(0, CACurrentMediaTime() - startTime)
+        let rawProgress = activeDuration > 0 ? min(1.0, elapsed / activeDuration) : 1.0
+        // Smooth, critically-damped Apple-native ease-out (zero bounce overshoot).
+        let eased = 1.0 - pow(1.0 - rawProgress, 3.2)
+
+        let nextRect = CGRect(
+            x: from.rect.origin.x + (targetValue.rect.origin.x - from.rect.origin.x) * eased,
+            y: from.rect.origin.y + (targetValue.rect.origin.y - from.rect.origin.y) * eased,
+            width: from.rect.width + (targetValue.rect.width - from.rect.width) * eased,
+            height: from.rect.height + (targetValue.rect.height - from.rect.height) * eased
+        )
+        let nextRadius = from.radius + (targetValue.radius - from.radius) * eased
+        let nextBlend = from.compactBlend + (targetValue.compactBlend - from.compactBlend) * eased
+
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if rawProgress >= 1.0 {
+                self.value = targetValue
+            } else {
+                self.value = Value(
+                    rect: nextRect,
+                    radius: nextRadius,
+                    compact: false,
+                    compactBlend: nextBlend
+                )
+            }
+        }
+
+        if rawProgress >= 1.0 {
+            fromValue = nil
+            stopFrameTimer()
+        }
+    }
 }
 
 /// Uses the existing snapshot and session clock; never issues a quota request.
@@ -420,7 +502,8 @@ private struct IslandExpandedGlassBackdrop: View {
                 bottomRadius: value.radius,
                 degree: geometry.degree,
                 tint: geometry.tint,
-                compact: value.compact
+                compact: value.compact,
+                compactMaskOpacity: value.compactBlend
             )
             .position(x: value.rect.midX, y: value.rect.midY)
         }
@@ -649,14 +732,32 @@ final class IslandNotchSurface: NSView {
         guard let layer = host.layer else { return }
         let previous = layer.presentation()?.opacity ?? layer.opacity
         let oldTransform = layer.presentation()?.transform ?? layer.transform
+        let isExpandedHost = (host === expandedHost)
+        let slideY: CGFloat = (host.layer?.isGeometryFlipped ?? host.isFlipped) ? -4 : 4
+        let hiddenTransform = CATransform3DMakeTranslation(0, slideY, 0)
+
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.opacity = visible ? 1 : 0
-        layer.transform = visible ? CATransform3DIdentity : CATransform3DMakeTranslation(0, 5, 0)
+        layer.transform = visible ? CATransform3DIdentity : hiddenTransform
         CATransaction.commit()
         if animated {
-            animate(layer: layer, key: "opacity", from: previous, to: layer.opacity, duration: IslandSurfaceMotion.contentDuration)
-            animate(layer: layer, key: "transform", from: NSValue(caTransform3D: oldTransform),
-                    to: NSValue(caTransform3D: layer.transform), duration: IslandSurfaceMotion.duration)
+            let opacityAnim = CABasicAnimation(keyPath: "opacity")
+            opacityAnim.fromValue = previous
+            opacityAnim.toValue = layer.opacity
+            opacityAnim.duration = visible && isExpandedHost ? 0.28 : 0.14
+            opacityAnim.timingFunction = IslandSurfaceMotion.timingFunction
+            if visible && isExpandedHost {
+                opacityAnim.beginTime = CACurrentMediaTime() + 0.08
+                opacityAnim.fillMode = .backwards
+            }
+            layer.add(opacityAnim, forKey: "opacity")
+
+            let moveAnim = CABasicAnimation(keyPath: "transform")
+            moveAnim.fromValue = NSValue(caTransform3D: oldTransform)
+            moveAnim.toValue = NSValue(caTransform3D: layer.transform)
+            moveAnim.duration = visible ? IslandSurfaceMotion.duration : IslandSurfaceMotion.collapseDuration
+            moveAnim.timingFunction = IslandSurfaceMotion.timingFunction
+            layer.add(moveAnim, forKey: "transform")
         }
     }
     func containsSurfacePoint(_ point: CGPoint) -> Bool {
@@ -690,6 +791,12 @@ final class IslandNotchSurface: NSView {
 private final class IslandNotchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
+    // Allow the notch panel to sit flush against the physical top screen edge
+    // above the menu bar without AppKit shifting its frame on every refresh().
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
     // AppKit compatibility hooks, NOT public SDK API; approved 2026-10-11.
     // Keep only this island's material active, including its first hover open.
     // Actual key status, first responder and event routing remain untouched.
@@ -721,6 +828,7 @@ final class IslandBoardController {
     private var pointerInside = false
     private var suppressHoverUntilExit = false
     private var lastPresentation: IslandBoardState.Presentation = .resting
+    private var lastRequestedWindowFrame: CGRect = .zero
     var screen: NSScreen?
     private var simulateHardwareNotch = false
     var onSelect: ((Int) -> Void)?
@@ -754,7 +862,7 @@ final class IslandBoardController {
         panel.collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary]
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.animationBehavior = .none; panel.contentView = surface
-        panel.title = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "QuotaView")
+        panel.title = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "GOUDANview")
             + " · " + state.text("任务", "Tasks")
         panel.isExcludedFromWindowsMenu = false
         panel.acceptsMouseMovedEvents = true
@@ -813,9 +921,17 @@ final class IslandBoardController {
         let width = state.maximumExpandedWidth + IslandBoardLayout.outerEffectInset * 2
         let height = min(area.height, state.geometry.maximumExpandedHeight + IslandBoardLayout.screenBottomClearance)
         // Anchor to the actual display edge, never the menu-bar-excluding visibleFrame.
-        let next = CGRect(x: state.geometry.centerX - width / 2, y: area.maxY - height, width: width, height: height)
-        let geometryChanged = panel.frame != next
-        if geometryChanged { panel.setFrame(next, display: false) }
+        let next = CGRect(
+            x: floor(state.geometry.centerX - width / 2),
+            y: round(area.maxY - height),
+            width: round(width),
+            height: round(height)
+        )
+        let geometryChanged = lastRequestedWindowFrame != next
+        if geometryChanged {
+            lastRequestedWindowFrame = next
+            panel.setFrame(next, display: false)
+        }
         surface.update(state: state, animated: panel.isVisible && !geometryChanged && !state.reduceMotion && state.display?.visible == true)
         if state.display?.visible == true && presentsWindows {
             if !panel.isVisible {
