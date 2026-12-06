@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:qv="https://quotaview.app/windows-update/v1">
+  <channel>
+    <title>QuotaView Windows</title>
+    <link>https://github.com/Duoasa/QuotaView/tree/main/Windows</link>
+    <description>Windows x64 standalone updates</description>
+    <item>
+      <title>QuotaView 0.8.3-win.13 · Windows</title>
+      <link>https://github.com/Duoasa/QuotaView/releases/tag/v0.8.3-win.13</link>
+      <pubDate>Sat, 31 Oct 2026 11:40:15 GMT</pubDate>
+      <enclosure url="https://github.com/Duoasa/QuotaView/releases/download/v0.8.3-win.13/QuotaView-Windows-0.8.3-win.13-x64.zip" length="61035198" type="application/zip" qv:version="0.8.3-win.13" qv:os="windows" qv:arch="x64" qv:kind="standalone" qv:sha256="e183694f924ad8562ba6f819ee0a7733ea06e88d58c9c2c2fff702dc6c79faaf" qv:signature="vM9V3/hDKs7BXf+2hJb+/QWA4oW1k/FRpdOEdA2g1KUlTm8msr6u1OvZvtNjeDynYEkcqbAJCDf5j1+CfY9rcwWN/GonJFnTx7M2ZvU6F+QdgU6wOsBV4Vkg1XUXLjeHF1W235XLLlSSccK2LXZ8PItZS9ohu5UfbuOklD4q9MKmYdZ9ZU3+ZfH3Fws6QGq/m6j7US1XtX/7lvba8B51ZmtilrSDjC8inv6F64vlhPKypC0P18wS1ym7iD0OtHwL4yXRvXvvJb2XoI8lodjGRQ8PEWboH/LIYMnvsl0+d+JPMrX4SF9Gya8aRsZppF0Z13gmfhifouKzRy/eIVf0RT1JPsfvVY9mGM1r6CxpP4Q1XRjdB0D8p+baD2OpRE5WmBwMP+V1IIiyew8UA3mG1f87c0K2rogEjlWi9D57hp7ikw2wz9h+FH/1+ohM6DyE7nJUlhTsPt6LoXhLSdoq6nUiiQbxMBwE/nw+IqdN9BZIQ2My3qAYzdPcVmXAWX50" />
+    </item>
+    <item>
+      <title>QuotaView 0.8.3-win · Windows</title>
+      <link>https://github.com/Duoasa/QuotaView/releases/tag/v0.8.3-win.10</link>
+      <pubDate>Fri, 23 Oct 2026 15:38:03 GMT</pubDate>
+      <enclosure url="https://github.com/Duoasa/QuotaView/releases/download/v0.8.3-win.10/QuotaView-Windows-0.8.3-win.10-x64.zip" length="61037080" type="application/zip" qv:version="0.8.3-win.10" qv:os="windows" qv:arch="x64" qv:kind="standalone" qv:sha256="e2cd847a62773543aa0398cb33985dce80e48687f94b89ea3f6c9e94ddb18e8a" qv:signature="pUViYTStNf1KxRQCUBFiwagDdf747VuaVaJskAUbb/vfqTDtR6AEl9BHlmyIDTxQBW/2Z5lo1YFNLkpy8NpN3A1pvQaIlkyJj+D4NwY7Z4nhrmXEnJ85Tjsa0dSWfLI0bqZJFceWii/zO6lU+kBQPJkOKQBJ24vSqE6N+E36V4DdrglBfpTC34P9A5Mb9KVXC+nfVrdYvRt7Mlvhj12nF9bXX3X4hH14CRXavktZX24lmTdxcVvyrmS0Z6GLo6K4wbJerV4YJTNDg/4WXPwWto/Zev0xY4oOXd5zL/M18FfTVaT9611KGzEQ5iTKAxIbAPIubQgXoZRTQLq4F2rZ+G3VTqgcA2zTPu/CKcvITdsSOVBvyrTQ1ff13iTD70r54h4pkCIT9oFy9L4g/lRG05qVlO1/lb5ArB0Dg17dgP67OygqtO5JkujbETZ8+ayfO10Mip6yaLXw4rO6wsn958FsAgV22dRXbHc9Qvt+U6y9AHqg9mRZHNNZhHoUVEXc" />
+    </item>
+  </channel>
+</rss>
