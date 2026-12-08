@@ -20,6 +20,7 @@ final class QuotaViewSettingsWindowController {
     private let preferences: AppPreferences
     private let activityRuntime: CodexActivityRuntime
     private let updateController: AppUpdateController
+    private let launchAtLogin: LaunchAtLoginManager
     private let workbenchStore: GOUDANWorkbenchStore
     private let calendarController: GOUDANCalendarController
     let pageRouter = GOUDANSettingsPageRouter()
@@ -30,6 +31,7 @@ final class QuotaViewSettingsWindowController {
         preferences: AppPreferences,
         activityRuntime: CodexActivityRuntime,
         updateController: AppUpdateController,
+        launchAtLogin: LaunchAtLoginManager,
         workbenchStore: GOUDANWorkbenchStore,
         calendarController: GOUDANCalendarController
     ) {
@@ -37,6 +39,7 @@ final class QuotaViewSettingsWindowController {
         self.preferences = preferences
         self.activityRuntime = activityRuntime
         self.updateController = updateController
+        self.launchAtLogin = launchAtLogin
         self.workbenchStore = workbenchStore
         self.calendarController = calendarController
     }
@@ -54,6 +57,7 @@ final class QuotaViewSettingsWindowController {
                 preferences: preferences,
                 activityRuntime: activityRuntime,
                 updateController: updateController,
+                launchAtLogin: launchAtLogin,
                 workbenchStore: workbenchStore,
                 calendarController: calendarController,
                 pageRouter: pageRouter
@@ -100,6 +104,7 @@ private struct QuotaViewSettingsWindowRoot: View {
     @ObservedObject var preferences: AppPreferences
     @ObservedObject var activityRuntime: CodexActivityRuntime
     @ObservedObject var updateController: AppUpdateController
+    @ObservedObject var launchAtLogin: LaunchAtLoginManager
     @ObservedObject var workbenchStore: GOUDANWorkbenchStore
     let calendarController: GOUDANCalendarController
     @ObservedObject var pageRouter: GOUDANSettingsPageRouter
@@ -110,6 +115,7 @@ private struct QuotaViewSettingsWindowRoot: View {
             preferences: preferences,
             activityRuntime: activityRuntime,
             updateController: updateController,
+            launchAtLogin: launchAtLogin,
             workbenchStore: workbenchStore,
             calendarController: calendarController,
             pageRouter: pageRouter

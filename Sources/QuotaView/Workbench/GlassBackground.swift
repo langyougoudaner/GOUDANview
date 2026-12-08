@@ -23,15 +23,17 @@ struct V5LiquidGlassSurfaceModifier: ViewModifier {
                 .background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .glassBorder(cornerRadius: cornerRadius)
                 .clipShape(shape)
+                .contentShape(shape)
         } else if #available(macOS 26.0, *) {
             switch glassStyle {
             case .regular:
                 content
                     .background {
-                        Color.clear
+                        shape
+                            .fill(Color.white.opacity(0.001))
                             .glassEffect(.regular, in: shape)
-                            .allowsHitTesting(false)
                     }
+                    .contentShape(shape)
                     .overlay {
                         shape
                             .stroke(
@@ -51,7 +53,8 @@ struct V5LiquidGlassSurfaceModifier: ViewModifier {
             case .clear:
                 content
                     .background {
-                        Color.clear
+                        shape
+                            .fill(Color.white.opacity(0.001))
                             .background {
                                 if tint > 0 {
                                     if colorScheme == .dark {
@@ -62,8 +65,8 @@ struct V5LiquidGlassSurfaceModifier: ViewModifier {
                                 }
                             }
                             .glassEffect(.clear, in: shape)
-                            .allowsHitTesting(false)
                     }
+                    .contentShape(shape)
                     .overlay {
                         shape
                             .strokeBorder(specularRimGradient, lineWidth: 1.2)
@@ -92,6 +95,7 @@ struct V5LiquidGlassSurfaceModifier: ViewModifier {
                 .background(fallbackTint, in: shape)
                 .glassBorder(cornerRadius: cornerRadius)
                 .clipShape(shape)
+                .contentShape(shape)
         }
     }
 

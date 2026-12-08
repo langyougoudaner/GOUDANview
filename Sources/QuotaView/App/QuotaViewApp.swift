@@ -14,6 +14,7 @@ struct QuotaViewApp: App {
                 preferences: appDelegate.preferences,
                 activityRuntime: appDelegate.activityRuntime,
                 updateController: appDelegate.updateController,
+                launchAtLogin: appDelegate.launchAtLogin,
                 workbenchStore: appDelegate.workbenchStore,
                 calendarController: appDelegate.calendarController,
                 pageRouter: appDelegate.settingsPageRouter
@@ -30,6 +31,7 @@ final class QuotaViewAppDelegate: NSObject, NSApplicationDelegate {
     let preferences: AppPreferences
     let activityRuntime: CodexActivityRuntime
     let updateController: AppUpdateController
+    let launchAtLogin = LaunchAtLoginManager()
     let workbenchStore: GOUDANWorkbenchStore
     private(set) var calendarController: GOUDANCalendarController!
     let settingsPageRouter = GOUDANSettingsPageRouter()
@@ -70,11 +72,16 @@ final class QuotaViewAppDelegate: NSObject, NSApplicationDelegate {
             preferences: preferences,
             activityRuntime: activityRuntime,
             updateController: updateController,
+            launchAtLogin: launchAtLogin,
             workbenchStore: workbenchStore,
             calendarController: calendarController
         )
         settingsWindowController = settings
         activityRuntime.onOpenSettings = { [weak settings] in settings?.openSettings() }
+
+        if ProcessInfo.processInfo.arguments.contains("--enable-launch-at-login") {
+            _ = launchAtLogin.setEnabled(true)
+        }
 
         store.start()
         activityRuntime.start()

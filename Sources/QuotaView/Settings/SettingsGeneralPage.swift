@@ -42,8 +42,90 @@ extension SettingsView {
         return options
     }
 
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { launchAtLogin.isEnabled },
+            set: { launchAtLogin.setEnabled($0) }
+        )
+    }
+
+    private var launchAtLoginSubtitle: String {
+        if !launchAtLogin.isApplicationBundle {
+            return copy.text(
+                "需从 GOUDANview.app 运行以管理开机自动启动。",
+                "Run from GOUDANview.app to manage Launch at Login."
+            )
+        }
+        switch launchAtLogin.state {
+        case .enabled:
+            return copy.text(
+                "登录 macOS 时自动在菜单栏与灵动岛启动。",
+                "Starts automatically in the menu bar and notch island when you log in."
+            )
+        case .requiresApproval:
+            return copy.text(
+                "已注册登录项，需在系统设置中批准后生效。",
+                "Registered as a login item; approval is required in System Settings."
+            )
+        case .disabled, .unavailable:
+            return copy.text(
+                "登录 macOS 时自动启动 GOUDANview。",
+                "Automatically launch GOUDANview when you log in."
+            )
+        }
+    }
+
+    private var launchAtLoginSettings: some View {
+        NativeSettingsCard {
+            NativeSettingsRow(
+                title: copy.text("开机自动启动", "Launch at login"),
+                subtitle: launchAtLoginSubtitle,
+                symbol: "power.circle.fill"
+            ) {
+                Toggle(copy.text("开机自动启动", "Launch at login"), isOn: launchAtLoginBinding)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .disabled(!launchAtLogin.isApplicationBundle)
+            }
+
+            if launchAtLogin.requiresApproval {
+                NativeSettingsDivider()
+                NativeSettingsRow(
+                    title: copy.text("需要在系统设置中允许", "Approval required in System Settings"),
+                    subtitle: copy.text(
+                        "请前往「系统设置 › 通用 › 登录项与扩展」开启 GOUDANview。",
+                        "Allow GOUDANview under System Settings › General › Login Items & Extensions."
+                    ),
+                    symbol: "exclamationmark.triangle.fill"
+                ) {
+                    Button(copy.text("打开登录项", "Open Login Items")) {
+                        launchAtLogin.openSystemLoginItems()
+                    }
+                    .nativeSettingsActionStyle()
+                }
+            } else if let errorMessage = launchAtLogin.lastErrorMessage {
+                NativeSettingsDivider()
+                NativeSettingsRow(
+                    title: copy.text("无法更新开机启动状态", "Could not update Launch at Login"),
+                    subtitle: errorMessage,
+                    symbol: "exclamationmark.circle.fill"
+                ) {
+                    Button(copy.text("打开登录项", "Open Login Items")) {
+                        launchAtLogin.openSystemLoginItems()
+                    }
+                    .nativeSettingsActionStyle()
+                }
+            }
+        }
+        .onAppear {
+            launchAtLogin.refreshStatus()
+        }
+    }
+
     func generalSettings(availableScreens: [NSScreen]) -> some View {
         VStack(alignment: .leading, spacing: SettingsLayoutMetrics.sectionSpacing) {
+            launchAtLoginSettings
             appearanceAndLanguageSettings
             settingsSection(copy.text("灵动岛显示位置", "Island display")) {
                 NativeSettingsCard { islandScreenSettings(for: availableScreens) }

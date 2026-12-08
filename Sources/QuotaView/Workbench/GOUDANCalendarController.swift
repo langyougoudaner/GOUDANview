@@ -46,21 +46,28 @@ private struct GOUDANCalendarHostRootView: View {
     }
 }
 
-private final class GOUDANCalendarHoverContainer: NSView {
+final class GOUDANCalendarHoverContainer: NSView {
+    let outerGlassInset: CGFloat
     let onPointerEntered: () -> Void
     let onPointerExited: () -> Void
 
     init(
         frame: NSRect,
+        outerGlassInset: CGFloat,
         onPointerEntered: @escaping () -> Void,
         onPointerExited: @escaping () -> Void
     ) {
+        self.outerGlassInset = outerGlassInset
         self.onPointerEntered = onPointerEntered
         self.onPointerExited = onPointerExited
         super.init(frame: frame)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private var visibleCardRect: NSRect {
+        bounds.insetBy(dx: outerGlassInset, dy: outerGlassInset)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -73,6 +80,14 @@ private final class GOUDANCalendarHoverContainer: NSView {
         ))
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard visibleCardRect.contains(local) else { return nil }
+        return super.hitTest(point) ?? self
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
     override func mouseEntered(with event: NSEvent) { onPointerEntered() }
     override func mouseExited(with event: NSEvent) { onPointerExited() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -606,6 +621,7 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     private func makeLiquidGlassHoverContainer(frame: NSRect, contentView: NSView) -> NSView {
         let container = GOUDANCalendarHoverContainer(
             frame: frame,
+            outerGlassInset: outerGlassInset,
             onPointerEntered: { [weak self] in
                 self?.awaitingFirstPointerEntry = false
                 self?.hoverCloseWorkItem?.cancel()

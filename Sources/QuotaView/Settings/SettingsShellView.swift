@@ -90,6 +90,7 @@ struct SettingsView: View {
     @ObservedObject var preferences: AppPreferences
     @ObservedObject var activityRuntime: CodexActivityRuntime
     @ObservedObject var updateController: AppUpdateController
+    @ObservedObject var launchAtLogin: LaunchAtLoginManager
     @ObservedObject var workbenchStore: GOUDANWorkbenchStore
     let calendarController: GOUDANCalendarController
     @ObservedObject var pageRouter: GOUDANSettingsPageRouter
