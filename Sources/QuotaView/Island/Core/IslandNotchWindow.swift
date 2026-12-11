@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 import QuotaViewCore
 
@@ -262,19 +263,107 @@ struct IslandLiquidGlassShell: View {
     }
 }
 
-private enum IslandSurfaceMotion {
+/// Exact unit cubic-bezier solver matching CoreAnimation's `CAMediaTimingFunction`
+/// so VSync-driven SwiftUI geometry (`IslandGlassGeometry`) and `CALayer` masks
+/// (`shell`, `clipping`) follow the exact same motion curve on every frame.
+struct IslandCubicBezier: Equatable, Sendable {
+    let x1: Double
+    let y1: Double
+    let x2: Double
+    let y2: Double
+
+    static let appleEaseOut = IslandCubicBezier(x1: 0.22, y1: 1.0, x2: 0.36, y2: 1.0)
+
+    var timingFunction: CAMediaTimingFunction {
+        CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+    }
+
+    func evaluate(at x: Double) -> Double {
+        if x <= 0 { return 0 }
+        if x >= 1 { return 1 }
+        return sampleCurveY(solveCurveX(x))
+    }
+
+    private func sampleCurveX(_ t: Double) -> Double {
+        let ax = 3.0 * x1 - 3.0 * x2 + 1.0
+        let bx = 3.0 * x2 - 6.0 * x1
+        let cx = 3.0 * x1
+        return ((ax * t + bx) * t + cx) * t
+    }
+
+    private func sampleCurveY(_ t: Double) -> Double {
+        let ay = 3.0 * y1 - 3.0 * y2 + 1.0
+        let by = 3.0 * y2 - 6.0 * y1
+        let cy = 3.0 * y1
+        return ((ay * t + by) * t + cy) * t
+    }
+
+    private func sampleCurveDerivativeX(_ t: Double) -> Double {
+        let ax = 3.0 * x1 - 3.0 * x2 + 1.0
+        let bx = 3.0 * x2 - 6.0 * x1
+        let cx = 3.0 * x1
+        return (3.0 * ax * t + 2.0 * bx) * t + cx
+    }
+
+    private func solveCurveX(_ x: Double) -> Double {
+        var t = x
+        for _ in 0..<8 {
+            let err = sampleCurveX(t) - x
+            if abs(err) < 1e-6 { return t }
+            let derivative = sampleCurveDerivativeX(t)
+            if abs(derivative) < 1e-6 { break }
+            t -= err / derivative
+        }
+        var lo = 0.0
+        var hi = 1.0
+        t = x
+        for _ in 0..<24 {
+            let currentX = sampleCurveX(t)
+            if abs(currentX - x) < 1e-6 { return t }
+            if x > currentX { lo = t } else { hi = t }
+            t = 0.5 * (lo + hi)
+        }
+        return t
+    }
+}
+
+enum IslandSurfaceMotion {
     static let duration: Double = 0.42
     static let collapseDuration: Double = 0.28
     static let contentDuration: Double = 0.26
-    static var animation: Animation { .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration) }
+    static let curve = IslandCubicBezier.appleEaseOut
+    static func duration(forCompact compact: Bool) -> Double {
+        compact ? collapseDuration : duration
+    }
+    static var animation: Animation {
+        .timingCurve(curve.x1, curve.y1, curve.x2, curve.y2, duration: duration)
+    }
     static var timingFunction: CAMediaTimingFunction {
-        CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+        curve.timingFunction
+    }
+}
+
+@MainActor
+private final class IslandDisplayLinkProxy: NSObject {
+    weak var owner: IslandGlassGeometry?
+
+    init(owner: IslandGlassGeometry) {
+        self.owner = owner
+    }
+
+    @objc func handleDisplayLink(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.stepAnimation()
     }
 }
 
 // Drives true per-frame geometry (width, height, bottomRadius, and compact crossfade)
-// at display refresh rate so macOS 26 `.glassEffect(.clear)` expands and collapses
-// gracefully with true circular corners and flush notch ears (zero squash, zero bounce).
+// synchronized to the display's VSync (`CADisplayLink`) so macOS 26 `.glassEffect(.clear)`
+// expands and collapses gracefully with true circular corners and flush notch ears
+// (zero squash, zero bounce, exact curve parity with CoreAnimation masks).
 @MainActor
 private final class IslandGlassGeometry: ObservableObject {
     struct Value: Equatable {
@@ -295,17 +384,30 @@ private final class IslandGlassGeometry: ObservableObject {
     @Published private(set) var tint: Double
     @Published private(set) var generation = 0
 
+    weak var hostView: NSView?
+    private var displayLink: CADisplayLink?
+    private var displayLinkProxy: IslandDisplayLinkProxy?
     private var frameTimer: Timer?
     private var startTime: CFTimeInterval = 0
     private var activeDuration: CFTimeInterval = 0
     private var fromValue: Value?
     private var targetValue: Value
 
-    init(value: Value, degree: Double, tint: Double = AppPreferences.IslandGlassTint.defaultValue) {
+    private var isAnimating: Bool {
+        displayLink != nil || frameTimer != nil
+    }
+
+    init(
+        value: Value,
+        degree: Double,
+        tint: Double = AppPreferences.IslandGlassTint.defaultValue,
+        hostView: NSView? = nil
+    ) {
         self.value = value
         self.targetValue = value
         self.degree = degree
         self.tint = tint
+        self.hostView = hostView
     }
 
     func update(value: Value, degree: Double, tint: Double = AppPreferences.IslandGlassTint.defaultValue, animated: Bool) {
@@ -316,16 +418,16 @@ private final class IslandGlassGeometry: ObservableObject {
             fromValue = self.value
             targetValue = value
             startTime = CACurrentMediaTime()
-            activeDuration = value.compact ? IslandSurfaceMotion.collapseDuration : IslandSurfaceMotion.duration
-            startFrameTimer()
+            activeDuration = IslandSurfaceMotion.duration(forCompact: value.compact)
+            startFrameDriver()
         } else {
             // Do not abort an active smooth expand/collapse animation if a background
             // poll refreshes with the same target value.
-            if frameTimer != nil && targetValue == value {
+            if isAnimating && targetValue == value {
                 return
             }
-            let wasAnimating = frameTimer != nil
-            stopFrameTimer()
+            let wasAnimating = isAnimating
+            stopFrameDriver()
             guard self.value != value || targetValue != value || wasAnimating else { return }
             targetValue = value
             fromValue = nil
@@ -339,8 +441,8 @@ private final class IslandGlassGeometry: ObservableObject {
     }
 
     func stop() {
-        guard frameTimer != nil else { return }
-        stopFrameTimer()
+        guard isAnimating else { return }
+        stopFrameDriver()
         fromValue = nil
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
@@ -350,30 +452,42 @@ private final class IslandGlassGeometry: ObservableObject {
         }
     }
 
-    private func startFrameTimer() {
-        stopFrameTimer()
-        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.stepAnimation() }
+    private func startFrameDriver() {
+        stopFrameDriver()
+        if let hostView, hostView.window != nil {
+            let proxy = IslandDisplayLinkProxy(owner: self)
+            let link = hostView.displayLink(target: proxy, selector: #selector(IslandDisplayLinkProxy.handleDisplayLink(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLinkProxy = proxy
+            displayLink = link
+        } else {
+            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.stepAnimation() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            frameTimer = timer
         }
-        RunLoop.main.add(timer, forMode: .common)
-        frameTimer = timer
         stepAnimation()
     }
 
-    private func stopFrameTimer() {
+    private func stopFrameDriver() {
+        displayLink?.invalidate()
+        displayLink = nil
+        displayLinkProxy?.owner = nil
+        displayLinkProxy = nil
         frameTimer?.invalidate()
         frameTimer = nil
     }
 
-    private func stepAnimation() {
+    fileprivate func stepAnimation() {
         guard let from = fromValue else {
-            stopFrameTimer()
+            stopFrameDriver()
             return
         }
         let elapsed = max(0, CACurrentMediaTime() - startTime)
         let rawProgress = activeDuration > 0 ? min(1.0, elapsed / activeDuration) : 1.0
-        // Smooth, critically-damped Apple-native ease-out (zero bounce overshoot).
-        let eased = 1.0 - pow(1.0 - rawProgress, 3.2)
+        // Exact same cubic-bezier(0.22, 1.0, 0.36, 1.0) curve as CoreAnimation layers.
+        let eased = IslandSurfaceMotion.curve.evaluate(at: rawProgress)
 
         let nextRect = CGRect(
             x: from.rect.origin.x + (targetValue.rect.origin.x - from.rect.origin.x) * eased,
@@ -401,7 +515,7 @@ private final class IslandGlassGeometry: ObservableObject {
 
         if rawProgress >= 1.0 {
             fromValue = nil
-            stopFrameTimer()
+            stopFrameDriver()
         }
     }
 }
@@ -576,6 +690,7 @@ final class IslandNotchSurface: NSView {
         compactHost = NSHostingView(rootView: IslandBoardView(state: state, compactContent: true))
         expandedHost = NSHostingView(rootView: IslandBoardView(state: state, compactContent: false))
         super.init(frame: .zero)
+        floatingUsageGeometry.hostView = self
         wantsLayer = true; content.wantsLayer = true
         compactHost.wantsLayer = true; expandedHost.wantsLayer = true
         compactHost.sizingOptions = []; expandedHost.sizingOptions = []
@@ -613,10 +728,11 @@ final class IslandNotchSurface: NSView {
         }
         let value = IslandGlassGeometry.Value(rect: rect, radius: radius, compact: compact)
         if let glassMaterial, let glassGeometry {
+            glassGeometry.hostView = self
             if glassMaterial.frame != glassContainer.bounds { glassMaterial.frame = glassContainer.bounds }
             glassGeometry.update(value: value, degree: degree, tint: tint, animated: animated)
         } else {
-            let geometry = IslandGlassGeometry(value: value, degree: degree, tint: tint)
+            let geometry = IslandGlassGeometry(value: value, degree: degree, tint: tint, hostView: self)
             let host = NSHostingView(rootView: IslandExpandedGlassBackdrop(geometry: geometry))
             host.sizingOptions = []
             host.frame = glassContainer.bounds
@@ -692,7 +808,7 @@ final class IslandNotchSurface: NSView {
         var mirror = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)
         let maskPath = path.copy(using: &mirror)!
         let oldMask = clipping.presentation()?.path ?? clipping.path
-        let duration = IslandSurfaceMotion.duration
+        let duration = IslandSurfaceMotion.duration(forCompact: state.compact)
         let sourceInset = CodexActivityIslandCompletionGlowGeometry.sourceInset
         let glowPath = shapePath(rect: newRect.insetBy(dx: sourceInset, dy: sourceInset), radius: radius - sourceInset)
         confirmationGlow.setIslandContour(glowPath.copy(using: &mirror)!,
@@ -956,7 +1072,8 @@ final class IslandBoardController {
                 transitionHitUpdate = nil; trackPointer()
             }
             transitionHitUpdate = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + IslandSurfaceMotion.duration + 0.02, execute: work)
+            let transitionDuration = IslandSurfaceMotion.duration(forCompact: state.compact)
+            DispatchQueue.main.asyncAfter(deadline: .now() + transitionDuration + 0.02, execute: work)
         }
     }
     private func containsPointer() -> Bool {

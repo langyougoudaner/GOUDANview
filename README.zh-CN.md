@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.0-0A84FF" alt="Version 1.0.0">
+  <img src="https://img.shields.io/badge/version-1.1.0-0A84FF" alt="Version 1.1.0">
   <img src="https://img.shields.io/badge/macOS-26%2B%20Liquid%20Glass-111111" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Swift-6.0-F05138" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue.svg" alt="GPL-3.0-only"></a>

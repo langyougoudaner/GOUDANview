@@ -90,34 +90,42 @@ extension SettingsView {
             }
 
             if launchAtLogin.requiresApproval {
-                NativeSettingsDivider()
-                NativeSettingsRow(
-                    title: copy.text("需要在系统设置中允许", "Approval required in System Settings"),
-                    subtitle: copy.text(
-                        "请前往「系统设置 › 通用 › 登录项与扩展」开启 GOUDANview。",
-                        "Allow GOUDANview under System Settings › General › Login Items & Extensions."
-                    ),
-                    symbol: "exclamationmark.triangle.fill"
-                ) {
-                    Button(copy.text("打开登录项", "Open Login Items")) {
-                        launchAtLogin.openSystemLoginItems()
+                Group {
+                    NativeSettingsDivider()
+                    NativeSettingsRow(
+                        title: copy.text("需要在系统设置中允许", "Approval required in System Settings"),
+                        subtitle: copy.text(
+                            "请前往「系统设置 › 通用 › 登录项与扩展」开启 GOUDANview。",
+                            "Allow GOUDANview under System Settings › General › Login Items & Extensions."
+                        ),
+                        symbol: "exclamationmark.triangle.fill"
+                    ) {
+                        Button(copy.text("打开登录项", "Open Login Items")) {
+                            launchAtLogin.openSystemLoginItems()
+                        }
+                        .nativeSettingsActionStyle()
                     }
-                    .nativeSettingsActionStyle()
                 }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             } else if let errorMessage = launchAtLogin.lastErrorMessage {
-                NativeSettingsDivider()
-                NativeSettingsRow(
-                    title: copy.text("无法更新开机启动状态", "Could not update Launch at Login"),
-                    subtitle: errorMessage,
-                    symbol: "exclamationmark.circle.fill"
-                ) {
-                    Button(copy.text("打开登录项", "Open Login Items")) {
-                        launchAtLogin.openSystemLoginItems()
+                Group {
+                    NativeSettingsDivider()
+                    NativeSettingsRow(
+                        title: copy.text("无法更新开机启动状态", "Could not update Launch at Login"),
+                        subtitle: errorMessage,
+                        symbol: "exclamationmark.circle.fill"
+                    ) {
+                        Button(copy.text("打开登录项", "Open Login Items")) {
+                            launchAtLogin.openSystemLoginItems()
+                        }
+                        .nativeSettingsActionStyle()
                     }
-                    .nativeSettingsActionStyle()
                 }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20), value: launchAtLogin.state)
+        .animation(reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.20), value: launchAtLogin.lastErrorMessage)
         .onAppear {
             launchAtLogin.refreshStatus()
         }

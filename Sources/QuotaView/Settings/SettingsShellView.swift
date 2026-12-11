@@ -96,7 +96,7 @@ struct SettingsView: View {
     @ObservedObject var pageRouter: GOUDANSettingsPageRouter
 
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var navigation = SettingsNavigationHistory()
     @FocusState private var focusedPage: IslandSettingsPage?
     @State private var proxyDraft = ProxyConfiguration.default
@@ -222,6 +222,7 @@ struct SettingsView: View {
                         .fill(Color.accentColor)
                 }
             }
+            .animation(reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.16), value: selected)
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -253,7 +254,7 @@ struct SettingsView: View {
         .background(SettingsPalette.canvas)
         .id(navigation.current)
         .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: navigation.current)
+        .animation(reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.16), value: navigation.current)
     }
 
     private func scrollingSettings(for page: IslandSettingsPage) -> some View {
@@ -351,8 +352,10 @@ struct SettingsView: View {
                 }
                 Text(navigation.current.agent?.displayName ?? navigation.current.page.title(copy))
                     .font(.system(size: 16, weight: .semibold))
+                    .contentTransition(.opacity)
                     .accessibilityAddTraits(.isHeader)
             }
+            .animation(reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.16), value: navigation.current)
             Spacer()
         }
         .padding(.horizontal, 8)

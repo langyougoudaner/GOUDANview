@@ -2,6 +2,20 @@
 
 All notable changes to **GOUDANview** are documented in this file.
 
+## [1.1.0] - 2026-12-09
+
+### Added
+- **Native Launch at Login (`SMAppService.mainApp`)**: Added `LaunchAtLoginManager` backed directly by `ServiceManagement` (no legacy `LaunchAgents` plists) and a top-level Launch at Login control in **Settings › General**, including `.requiresApproval` guidance and a direct **Open Login Items** action.
+
+### Fixed
+- **Liquid Glass Calendar Click-Through**: Removed `.allowsHitTesting(false)` on the visible `.glassEffect(.regular / .clear)` surface, added an invisible hit-testing backing (`Color.white.opacity(0.001)`) plus `.contentShape(shape)`, and overrode `GOUDANCalendarHoverContainer.hitTest(_:)` so clicks inside the visible card never pass through while clicks in the `42pt` outer transparent shadow margin continue to pass through and dismiss cleanly.
+
+### Changed
+- **Interruptible Calendar Open/Dismiss Motion (`GOUDANCalendarController`)**: Replaced hard open pops and uninterruptible dismisses with GPU-composited vertical glide + fade transitions (`0.22s` open / `0.15s` dismiss) guarded by a generation token (`GOUDANCalendarVisibilityTransition`) so re-entering mid-dismiss seamlessly reverses back into view without flicker, while honoring macOS Reduce Motion.
+- **Synchronized Dynamic Island Motion (`IslandNotchWindow`)**: Aligned `IslandGlassGeometry` and CoreAnimation `shell`/`clipping` layers on the exact same cubic-bezier curve `(0.22, 1.0, 0.36, 1.0)` and matching expand/collapse durations (`0.42s` / `0.28s`), upgraded frame stepping to VSync-locked `CADisplayLink` (with timer fallback offscreen), and synced post-collapse hit-testing release timing.
+- **Zero-Reflow Quick Prompt Bar (`GOUDANQuickPromptBar`)**: Kept prompt capsule widths locked during copy confirmation (in-place `.symbolEffect(.replace)` checkmark morph + emerald confirmation state + fixed-width header indicator), added subtle press compression, and added hover/press feedback to the Manage button.
+- **Unified Settings Transitions**: Aligned Settings sidebar selection, detail page crossfade, header title transition, and Launch at Login conditional status rows to the shared Apple ease-out curve with Reduce Motion support.
+
 ## [1.0.0] - 2026-12-06
 
 ### Upstream Base

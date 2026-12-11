@@ -131,4 +131,55 @@ final class GOUDANCalendarAndLaunchAtLoginTests: XCTestCase {
         XCTAssertTrue(manager.requiresApproval)
         XCTAssertNil(manager.lastErrorMessage)
     }
+
+    func testIslandCubicBezierCurveMatchesBoundsAndHasZeroOvershoot() {
+        let curve = IslandCubicBezier.appleEaseOut
+        XCTAssertEqual(curve.evaluate(at: 0), 0, accuracy: 1e-6)
+        XCTAssertEqual(curve.evaluate(at: 1), 1, accuracy: 1e-6)
+
+        var previous = 0.0
+        for step in 1...100 {
+            let x = Double(step) / 100.0
+            let y = curve.evaluate(at: x)
+            XCTAssertGreaterThanOrEqual(y, previous, "Ease-out curve must stay monotonic")
+            XCTAssertLessThanOrEqual(y, 1.0 + 1e-6, "Ease-out curve must never overshoot 1.0")
+            previous = y
+        }
+        // Apple ease-out (0.22, 1.0, 0.36, 1.0) accelerates swiftly and settles gently.
+        XCTAssertGreaterThan(curve.evaluate(at: 0.5), 0.80)
+        XCTAssertEqual(IslandSurfaceMotion.duration(forCompact: false), 0.42, accuracy: 1e-6)
+        XCTAssertEqual(IslandSurfaceMotion.duration(forCompact: true), 0.28, accuracy: 1e-6)
+    }
+
+    func testCalendarVisibilityTransitionInterruptsStaleDismissCompletion() {
+        var transition = GOUDANCalendarVisibilityTransition()
+        let openToken = transition.beginOpen()
+        XCTAssertFalse(transition.isDismissing)
+        XCTAssertEqual(openToken, 1)
+
+        let dismissToken = transition.beginDismiss()
+        XCTAssertTrue(transition.isDismissing)
+
+        // Pointer re-enters mid-dismiss: open interrupts and invalidates stale dismiss token.
+        let reopenToken = transition.beginOpen()
+        XCTAssertFalse(transition.isDismissing)
+        XCTAssertGreaterThan(reopenToken, dismissToken)
+        XCTAssertFalse(transition.completeDismiss(token: dismissToken))
+
+        // Subsequent clean dismiss completes normally with its matching token.
+        let finalDismissToken = transition.beginDismiss()
+        XCTAssertTrue(transition.isDismissing)
+        XCTAssertTrue(transition.completeDismiss(token: finalDismissToken))
+        XCTAssertFalse(transition.isDismissing)
+
+        // Reduce Motion removes vertical slide offsets and shortens fade durations.
+        XCTAssertGreaterThan(GOUDANCalendarPanelMotion.openOffsetY(reduceMotion: false), 0)
+        XCTAssertGreaterThan(GOUDANCalendarPanelMotion.dismissOffsetY(reduceMotion: false), 0)
+        XCTAssertEqual(GOUDANCalendarPanelMotion.openOffsetY(reduceMotion: true), 0)
+        XCTAssertEqual(GOUDANCalendarPanelMotion.dismissOffsetY(reduceMotion: true), 0)
+        XCTAssertLessThan(
+            GOUDANCalendarPanelMotion.openDuration(reduceMotion: true),
+            GOUDANCalendarPanelMotion.openDuration(reduceMotion: false)
+        )
+    }
 }

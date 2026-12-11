@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 private final class GOUDANCalendarPanel: NSPanel {
@@ -93,6 +94,56 @@ final class GOUDANCalendarHoverContainer: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+enum GOUDANCalendarPanelMotion {
+    static func openDuration(reduceMotion: Bool) -> CFTimeInterval {
+        reduceMotion ? 0.12 : 0.22
+    }
+
+    static func dismissDuration(reduceMotion: Bool) -> CFTimeInterval {
+        reduceMotion ? 0.10 : 0.15
+    }
+
+    static func openOffsetY(reduceMotion: Bool) -> CGFloat {
+        reduceMotion ? 0 : 6
+    }
+
+    static func dismissOffsetY(reduceMotion: Bool) -> CGFloat {
+        reduceMotion ? 0 : 5
+    }
+
+    static var timingFunction: CAMediaTimingFunction {
+        IslandCubicBezier.appleEaseOut.timingFunction
+    }
+}
+
+/// Generation-guarded state for calendar panel open/dismiss transitions so
+/// rapid pointer re-entry mid-dismiss seamlessly interrupts and never lets a
+/// stale completion handler hide a freshly reopened panel.
+struct GOUDANCalendarVisibilityTransition: Equatable {
+    private(set) var generation: UInt64 = 0
+    private(set) var isDismissing = false
+
+    @discardableResult
+    mutating func beginOpen() -> UInt64 {
+        generation &+= 1
+        isDismissing = false
+        return generation
+    }
+
+    @discardableResult
+    mutating func beginDismiss() -> UInt64 {
+        generation &+= 1
+        isDismissing = true
+        return generation
+    }
+
+    mutating func completeDismiss(token: UInt64) -> Bool {
+        guard token == generation else { return false }
+        isDismissing = false
+        return true
+    }
+}
+
 /// Owns GOUDANview's single menu-bar calendar icon and the V5 Liquid Glass
 /// Calendar + Quick-Prompt Workbench panel.
 ///
@@ -106,6 +157,7 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     private var calendarStatusItem: NSStatusItem?
     private var activeContextMenu: NSMenu?
     private var calendarPanel: NSPanel?
+    private weak var calendarHostingView: NSView?
     private var calendarModel: CalendarWorkbenchV5Model?
     private var outsideClickMonitor: Any?
     private var hoverPollTimer: Timer?
@@ -116,6 +168,7 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     private var hoverDismissArmed = false
     private var awaitingFirstPointerEntry = false
     private var isExplicitlyPinned = false
+    private var visibilityTransition = GOUDANCalendarVisibilityTransition()
     private var cancellables = Set<AnyCancellable>()
 
     // Shadow radius 12 + y-offset 5 decays to 0 within ~35pt; 42pt inset guarantees
@@ -392,7 +445,9 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
             pointerInsideStatus = true
             hoverCloseWorkItem?.cancel()
             hoverCloseWorkItem = nil
-            if calendarPanel?.isVisible != true {
+            if visibilityTransition.isDismissing {
+                openCalendar(pinned: isExplicitlyPinned)
+            } else if calendarPanel?.isVisible != true {
                 hoverOpenWorkItem?.cancel()
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
@@ -417,11 +472,14 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
             awaitingFirstPointerEntry = false
             hoverCloseWorkItem?.cancel()
             hoverCloseWorkItem = nil
+            if visibilityTransition.isDismissing {
+                openCalendar(pinned: isExplicitlyPinned)
+            }
             return
         }
 
         // Pointer is outside the visible glass card & menu bar icon.
-        guard hoverDismissArmed, !isExplicitlyPinned, !awaitingFirstPointerEntry else { return }
+        guard !visibilityTransition.isDismissing, hoverDismissArmed, !isExplicitlyPinned, !awaitingFirstPointerEntry else { return }
         guard !isEditingTextInCalendar() else { return }
 
         if hoverCloseWorkItem == nil {
@@ -434,7 +492,8 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.hoverCloseWorkItem = nil
-            guard self.hoverDismissArmed,
+            guard !self.visibilityTransition.isDismissing,
+                  self.hoverDismissArmed,
                   !self.isExplicitlyPinned,
                   !self.awaitingFirstPointerEntry,
                   !self.isEditingTextInCalendar(),
@@ -452,11 +511,24 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     }
 
     func toggleCalendarPinned() {
-        if calendarPanel?.isVisible == true && isExplicitlyPinned {
+        if calendarPanel?.isVisible == true && isExplicitlyPinned && !visibilityTransition.isDismissing {
             dismissCalendar(animated: true)
             return
         }
         openCalendar(pinned: true)
+    }
+
+    private func hostingLayerUpSign() -> CGFloat {
+        (calendarHostingView?.superview?.layer?.isGeometryFlipped == true) ? -1 : 1
+    }
+
+    private func resetHostingLayerTransform() {
+        guard let layer = calendarHostingView?.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "calendarPanelSlide")
+        layer.transform = CATransform3DIdentity
+        CATransaction.commit()
     }
 
     func openCalendar(pinned: Bool, awaitFirstEntry: Bool = false) {
@@ -479,15 +551,74 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         calendarModel?.refreshToday()
         guard let panel = calendarPanel else { return }
 
-        if !panel.isVisible {
-            panel.alphaValue = 1
+        let wasHidden = !panel.isVisible
+        let wasDismissing = visibilityTransition.isDismissing
+        let token = visibilityTransition.beginOpen()
+
+        if wasHidden {
             positionPanel(panel)
         }
-        if pinned {
-            panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+
+        if wasHidden || wasDismissing {
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let duration = GOUDANCalendarPanelMotion.openDuration(reduceMotion: reduceMotion)
+            let startOffset = hostingLayerUpSign() * GOUDANCalendarPanelMotion.openOffsetY(reduceMotion: reduceMotion)
+            let defaultStartTransform = CATransform3DMakeTranslation(0, startOffset, 0)
+
+            let fromTransform: CATransform3D
+            if let layer = calendarHostingView?.layer, wasDismissing {
+                fromTransform = layer.presentation()?.transform ?? layer.transform
+            } else {
+                fromTransform = defaultStartTransform
+            }
+
+            if wasHidden {
+                panel.alphaValue = 0
+            }
+
+            if let layer = calendarHostingView?.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "calendarPanelSlide")
+                layer.transform = CATransform3DIdentity
+                CATransaction.commit()
+            }
+
+            if pinned {
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            } else {
+                panel.orderFront(nil)
+            }
+
+            if let layer = calendarHostingView?.layer,
+               !CATransform3DEqualToTransform(fromTransform, CATransform3DIdentity) {
+                let slide = CABasicAnimation(keyPath: "transform")
+                slide.fromValue = NSValue(caTransform3D: fromTransform)
+                slide.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                slide.duration = duration
+                slide.timingFunction = GOUDANCalendarPanelMotion.timingFunction
+                layer.add(slide, forKey: "calendarPanelSlide")
+            }
+
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = duration
+                ctx.timingFunction = GOUDANCalendarPanelMotion.timingFunction
+                ctx.allowsImplicitAnimation = true
+                panel.animator().alphaValue = 1
+            }, completionHandler: { [weak self, weak panel] in
+                Task { @MainActor in
+                    guard let self, self.visibilityTransition.generation == token else { return }
+                    panel?.alphaValue = 1
+                }
+            })
         } else {
-            panel.orderFront(nil)
+            if pinned {
+                panel.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            } else {
+                panel.orderFront(nil)
+            }
         }
     }
 
@@ -501,17 +632,51 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         isExplicitlyPinned = false
 
         guard let panel = calendarPanel, panel.isVisible else { return }
+        if animated && visibilityTransition.isDismissing {
+            return
+        }
+
+        let token = visibilityTransition.beginDismiss()
         if animated {
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let duration = GOUDANCalendarPanelMotion.dismissDuration(reduceMotion: reduceMotion)
+            let endOffset = hostingLayerUpSign() * GOUDANCalendarPanelMotion.dismissOffsetY(reduceMotion: reduceMotion)
+            let targetTransform = CATransform3DMakeTranslation(0, endOffset, 0)
+
+            if let layer = calendarHostingView?.layer {
+                let fromTransform = layer.presentation()?.transform ?? layer.transform
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.removeAnimation(forKey: "calendarPanelSlide")
+                layer.transform = targetTransform
+                CATransaction.commit()
+
+                if !CATransform3DEqualToTransform(fromTransform, targetTransform) {
+                    let slide = CABasicAnimation(keyPath: "transform")
+                    slide.fromValue = NSValue(caTransform3D: fromTransform)
+                    slide.toValue = NSValue(caTransform3D: targetTransform)
+                    slide.duration = duration
+                    slide.timingFunction = GOUDANCalendarPanelMotion.timingFunction
+                    layer.add(slide, forKey: "calendarPanelSlide")
+                }
+            }
+
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.14
+                ctx.duration = duration
+                ctx.timingFunction = GOUDANCalendarPanelMotion.timingFunction
+                ctx.allowsImplicitAnimation = true
                 panel.animator().alphaValue = 0
-            }, completionHandler: { [weak panel] in
+            }, completionHandler: { [weak self, weak panel] in
                 Task { @MainActor in
+                    guard let self, self.visibilityTransition.completeDismiss(token: token) else { return }
+                    self.resetHostingLayerTransform()
                     panel?.orderOut(nil)
                     panel?.alphaValue = 1
                 }
             })
         } else {
+            _ = visibilityTransition.completeDismiss(token: token)
+            resetHostingLayerTransform()
             panel.orderOut(nil)
             panel.alphaValue = 1
         }
@@ -598,15 +763,16 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         panel.isReleasedWhenClosed = false
         panel.isMovable = true
         panel.isMovableByWindowBackground = false
-        panel.animationBehavior = .utilityWindow
+        panel.animationBehavior = .none
         panel.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
+        calendarHostingView = hosting
         panel.contentView = makeLiquidGlassHoverContainer(frame: contentRect, contentView: hosting)
         calendarPanel = panel
         applyCalendarAppearance(store.calendarAppearance)
 
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak panel] _ in
             DispatchQueue.main.async {
-                guard let self, self.calendarPanel === panel, let panel, panel.isVisible else { return }
+                guard let self, self.calendarPanel === panel, let panel, panel.isVisible, !self.visibilityTransition.isDismissing else { return }
                 let pointer = NSEvent.mouseLocation
                 if let anchor = self.calendarAnchorRect, anchor.insetBy(dx: -4, dy: -4).contains(pointer) {
                     return
@@ -638,6 +804,7 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         contentView.autoresizingMask = [.width, .height]
         contentView.wantsLayer = true
         contentView.layer?.backgroundColor = .clear
+        contentView.layer?.masksToBounds = false
         container.addSubview(contentView)
         return container
     }

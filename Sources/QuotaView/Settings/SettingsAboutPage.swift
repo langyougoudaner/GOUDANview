@@ -80,10 +80,10 @@ extension SettingsView {
     private var versionAndBuildLabel: String {
         let version = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String ?? "1.0.0"
+        ) as? String ?? "1.1.0"
         let build = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleVersion"
-        ) as? String ?? "1"
+        ) as? String ?? "2"
         return copy.text("版本 \(version) (\(build))", "Version \(version) (\(build))")
     }
 }
