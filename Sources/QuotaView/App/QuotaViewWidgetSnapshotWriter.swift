@@ -217,10 +217,18 @@ final class QuotaViewWidgetSnapshotWriter {
             now: now
         )
 
+        let file = WidgetSnapshotFileStore(containerURL: containerURL)
+        // 读取实际文件可跨启动去重，也能修复缺失、过期或损坏的快照。
+        // 为每分钟的后台刷新留两次续期机会，避免数据不变时小组件失效。
+        if let previous = try? file.read(now: now),
+           previous.expiresAt.timeIntervalSince(now) > 120,
+           previous.availability == snapshot.availability,
+           previous.localeIdentifier == snapshot.localeIdentifier,
+           previous.provider == snapshot.provider {
+            return true
+        }
         do {
-            try WidgetSnapshotFileStore(
-                containerURL: containerURL
-            ).write(snapshot)
+            try file.write(snapshot)
         } catch {
             Self.logger.error(
                 "Unable to write the sanitized widget snapshot."

@@ -302,8 +302,15 @@ struct SettingsView: View {
             case .island: islandSettings
             case .cards: cardSettings
             case .usage: usageSettings
-            case .calendar: calendarSettings
-            case .prompts: promptsSettings
+            case .calendar, .prompts:
+                if workbenchStore.loadState == .failed {
+                    Text(copy.text("工作台资料读取失败，已暂停编辑。请在“关于”中打开资料目录，检查原文件和 .bak 备份，修复后重新启动。",
+                                   "Editing is paused. Open the data folder in About, check the original files and .bak backups, then restart."))
+                } else if page == .calendar {
+                    calendarSettings
+                } else {
+                    promptsSettings
+                }
             case .connections:
                 connectionSettings(
                     selected: navigation.current.agent,

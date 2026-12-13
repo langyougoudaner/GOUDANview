@@ -69,6 +69,25 @@ final class IslandScrollingTextHost: NSView {
     private var shimmering = false
     private var layoutKey: LayoutKey?
     private var scrollGeometry: ScrollGeometry?
+    private var replay: CAKeyframeAnimation?
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hoverArea == nil, replay != nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        // 只重播已停下的标题，不抢占正在进行的位移，也不重启扫光。
+        guard let replay, scrollAnimation == nil, visible, !reduceMotion,
+              !isHiddenOrHasHiddenAncestor, window != nil else { return }
+        textTrack.add(replay, forKey: Self.scrollKey)
+        if shimmering { shimmerMaskTrack.add(replay, forKey: Self.scrollKey) }
+    }
     private struct LayoutKey: Equatable {
         var text: String
         var attributedText: NSAttributedString?
@@ -264,6 +283,11 @@ final class IslandScrollingTextHost: NSView {
         updateInlineImages(line: richLine, loopDistance: loopDistance, scale: key.scale, scrolling: scrolling,
             visualCentre: textFrame.minY + baseline + font.capHeight / 2)
         CATransaction.commit()
+        replay = nil
+        if (!scrolling || rich), let hoverArea {
+            removeTrackingArea(hoverArea)
+            self.hoverArea = nil
+        }
         if scrolling && !preserveScroll {
             let pause = 1.2
             let travel = Double(scrollDistance) / 26
@@ -274,7 +298,17 @@ final class IslandScrollingTextHost: NSView {
             animation.values = [0, 0, -scrollDistance, -scrollDistance, -loopDistance]
             animation.keyTimes = [0, NSNumber(value: pause / duration), NSNumber(value: (pause + travel) / duration),
                                   NSNumber(value: (2 * pause + travel) / duration), 1]
-            animation.duration = duration; animation.repeatCount = .infinity; animation.calculationMode = .linear
+            animation.duration = duration
+            animation.calculationMode = .linear
+            // 富文本子代理实时流保留原有连续滚动，普通标题只跑一遍。
+            if rich {
+                animation.repeatCount = .infinity
+            } else {
+                replay = animation.copy() as? CAKeyframeAnimation
+                // 刘海悬停会很快展开，重播直接从移动段开始。
+                replay?.timeOffset = pause
+                updateTrackingAreas()
+            }
             animation.beginTime = preservedBeginTime ?? textTrack.convertTime(CACurrentMediaTime(), from: nil)
             textTrack.add(animation, forKey: Self.scrollKey)
             if key.shimmer { shimmerMaskTrack.add(animation, forKey: Self.scrollKey) }
@@ -295,7 +329,7 @@ final class IslandScrollingTextHost: NSView {
             animation.values = frames + [frames[48]]
             animation.keyTimes = (0...48).map { NSNumber(value: Double($0) / 48 / 4) } + [1]
             animation.calculationMode = .discrete
-            animation.duration = 4; animation.repeatCount = .infinity
+            animation.duration = 4
             animation.beginTime = shimmerBeginTime ?? (shimmerLayer.convertTime(CACurrentMediaTime(), from: nil) + 0.6)
             shimmerLayer.add(animation, forKey: Self.shimmerKey)
         }

@@ -953,6 +953,7 @@ final class IslandBoardController {
     var onDismissConfirmation: ((Int, UUID) -> Void)?
     var isVisible: Bool { panel.isVisible }
     var frame: CGRect { panel.frame }
+    var onPointerEvent: ((NSEvent.EventType) -> Void)?
     var blocksPointerScreenSwitch: Bool {
         guard panel.isVisible else { return false }
         if containsPointer() || (panel.isKeyWindow && panel.firstResponder is NSTextView) { return true }
@@ -987,8 +988,12 @@ final class IslandBoardController {
         state.onClaimConfirmation = { [weak self] id, requestID in self?.onClaimConfirmation?(id, requestID) }
         state.onDismissConfirmation = { [weak self] id, requestID in self?.onDismissConfirmation?(id, requestID) }
         state.onChange = { [weak self] in self?.refresh() }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown], handler: { [weak self] event in
+        // 复用窗口原有的本地和全局监听。松开鼠标后即使不再移动也能重新判断跨屏停留。
+        let pointerEvents: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown,
+                                                    .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: pointerEvents.union(.keyDown), handler: { [weak self] event in
             guard let self, panel.isVisible else { return event }
+            if event.type != .keyDown { onPointerEvent?(event.type) }
             trackPointer()
             if event.type == .keyDown, event.keyCode == 53, panel.isKeyWindow, !(panel.firstResponder is NSTextView) {
                 state.escape(); return nil
@@ -996,9 +1001,11 @@ final class IslandBoardController {
             if event.type == .leftMouseDown || event.type == .rightMouseDown { dismissOutside() }
             return event
         }) { monitors.append(local) }
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown], handler: { [weak self] event in
-            self?.trackPointer()
-            if event.type == .leftMouseDown || event.type == .rightMouseDown { self?.dismissOutside() }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents, handler: { [weak self] event in
+            guard let self, panel.isVisible else { return }
+            onPointerEvent?(event.type)
+            trackPointer()
+            if event.type == .leftMouseDown || event.type == .rightMouseDown { dismissOutside() }
         }) { monitors.append(global) }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main) { [weak self] _ in

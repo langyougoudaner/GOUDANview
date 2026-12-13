@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CoreServices
 
 public enum CodexLocalRolloutDecodedUpdate: Equatable, Sendable {
     case activity(CodexActivityEvent)
@@ -496,11 +497,61 @@ public enum CodexLocalActivityHealth: Sendable, Equatable {
     public var hasReadError: Bool { self == .unreadable || self == .unsupported }
 }
 
+// 只订阅 sessions 子树，事件只判断扩展名。读取仍经过原有目录与身份校验。
+private final class RolloutChanges {
+    private final class Handler {
+        let notify: @Sendable () -> Void
+        init(_ notify: @escaping @Sendable () -> Void) { self.notify = notify }
+    }
+    private let stream: FSEventStreamRef
+
+    init?(root: URL, notify: @escaping @Sendable () -> Void) {
+        let handler = Handler(notify)
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(handler).toOpaque(),
+            retain: { ptr in
+                guard let ptr else { return nil }
+                return UnsafeRawPointer(Unmanaged<Handler>.fromOpaque(ptr).retain().toOpaque())
+            },
+            release: { ptr in
+                if let ptr { Unmanaged<Handler>.fromOpaque(ptr).release() }
+            }, copyDescription: nil)
+        let paths = [root.appendingPathComponent("sessions").path] as CFArray
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)
+        let created = withExtendedLifetime(handler) {
+            FSEventStreamCreate(nil, { _, info, count, rawPaths, flags, _ in
+                // 目录、临时文件不能让客户端持续留在快档。系统丢事件时仍需重扫。
+                let paths = rawPaths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+                guard let info, (0..<count).contains(where: { index in
+                    if flags[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { return true }
+                    return flags[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsFile) != 0
+                        && String(cString: paths[index]).hasSuffix(".jsonl")
+                }) else { return }
+                Unmanaged<Handler>.fromOpaque(info).takeUnretainedValue().notify()
+            }, &context, paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.15, flags)
+        }
+        guard let created else { return nil }
+        FSEventStreamSetDispatchQueue(created, DispatchQueue(label: "com.goudanview.rollout-events", qos: .utility))
+        guard FSEventStreamStart(created) else {
+            FSEventStreamInvalidate(created)
+            FSEventStreamRelease(created)
+            return nil
+        }
+        stream = created
+    }
+
+    deinit {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+}
+
 public actor CodexLocalRolloutActivityClient {
     public struct Configuration: Sendable, Equatable {
         public let isEnabled: Bool
         public let codexHomeURL: URL
         public let pollIntervalSeconds: TimeInterval
+        fileprivate let adaptivePolling: Bool
         public let candidateRefreshSeconds: TimeInterval
         public let maximumCandidateCount: Int
         public let startupTailBytes: Int
@@ -508,17 +559,19 @@ public actor CodexLocalRolloutActivityClient {
         public init(
             isEnabled: Bool,
             codexHomeURL: URL,
-            pollIntervalSeconds: TimeInterval = 0.25,
+            pollIntervalSeconds: TimeInterval? = nil,
             candidateRefreshSeconds: TimeInterval = 1,
             maximumCandidateCount: Int = 24,
             startupTailBytes: Int = 16 * 1_048_576
         ) {
             self.isEnabled = isEnabled
             self.codexHomeURL = codexHomeURL.standardizedFileURL
-            self.pollIntervalSeconds = max(pollIntervalSeconds, 0.1)
+            // 调用方显式传入的固定间隔仍按原约定执行。
+            adaptivePolling = pollIntervalSeconds == nil
+            self.pollIntervalSeconds = max(pollIntervalSeconds ?? 0.25, 0.1)
             self.candidateRefreshSeconds = max(
                 candidateRefreshSeconds,
-                pollIntervalSeconds
+                self.pollIntervalSeconds
             )
             self.maximumCandidateCount = min(128, max(1, maximumCandidateCount))
             self.startupTailBytes = max(
@@ -621,6 +674,10 @@ public actor CodexLocalRolloutActivityClient {
     private var unsupportedMetadata = false
     private var discovery: CodexLocalRolloutDiscovery
     private var maintenanceTask: Task<Void, Never>?
+    private var changes: RolloutChanges?
+    private var suspended = false
+    private var lastActivity: ContinuousClock.Instant?
+    private var nextDelay: TimeInterval = 0
     private var tailStates: [URL: TailState] = [:]
     private var candidates: [Candidate] = []
     private var lastCandidateRefresh = Date.distantPast
@@ -689,10 +746,7 @@ public actor CodexLocalRolloutActivityClient {
         guard isStarted, generation == run else { return }
         await publishHealth(.checking)
         guard isStarted, generation == run else { return }
-        let client = self
-        maintenanceTask = Task(priority: .utility) {
-            await client.runMaintenanceLoop(generation: run)
-        }
+        beginMaintenance()
     }
 
     public func stop() async {
@@ -701,6 +755,8 @@ public actor CodexLocalRolloutActivityClient {
         lastCandidateRefresh = .distantPast
         maintenanceTask?.cancel()
         maintenanceTask = nil
+        changes = nil
+        lastActivity = nil
         let callback = healthHandler
         updateHandler = nil
         publicContentHandler = nil
@@ -731,6 +787,7 @@ public actor CodexLocalRolloutActivityClient {
             await publishHealth(.disabled, force: true)
             return
         }
+        guard !suspended else { return }
         lastCandidateRefresh = .distantPast
         discovery.recheck()
         let run = generation
@@ -743,7 +800,7 @@ public actor CodexLocalRolloutActivityClient {
     public func setDataDirectory(_ url: URL) -> Bool {
         guard !isStarted else { return false }
         configuration = .init(isEnabled: configuration.isEnabled, codexHomeURL: url,
-                              pollIntervalSeconds: configuration.pollIntervalSeconds,
+                              pollIntervalSeconds: configuration.adaptivePolling ? nil : configuration.pollIntervalSeconds,
                               candidateRefreshSeconds: configuration.candidateRefreshSeconds,
                               maximumCandidateCount: configuration.maximumCandidateCount,
                               startupTailBytes: configuration.startupTailBytes)
@@ -755,27 +812,84 @@ public actor CodexLocalRolloutActivityClient {
         return true
     }
 
-    private func runMaintenanceLoop(generation run: UInt64) async {
-        while isStarted, generation == run, !Task.isCancelled {
-            await pollOnce(now: Date())
-            do {
-                try await Task.sleep(
-                    nanoseconds: UInt64(
-                        configuration.pollIntervalSeconds
-                            * 1_000_000_000
-                    )
-                )
-            } catch {
-                return
+    private func beginMaintenance() {
+        guard isStarted, !suspended else { return }
+        if configuration.adaptivePolling {
+            let run = generation
+            changes = RolloutChanges(root: configuration.codexHomeURL) { [weak self] in
+                Task { await self?.noteLiveActivity(generation: run) }
             }
         }
+        schedulePoll(after: 0)
+    }
+
+    public func setSuspended(_ value: Bool) {
+        guard suspended != value else { return }
+        suspended = value
+        if value {
+            changes = nil
+            maintenanceTask?.cancel()
+            maintenanceTask = nil
+        } else {
+            lastCandidateRefresh = .distantPast
+            discovery.recheck()
+            beginMaintenance()
+        }
+    }
+
+    public func noteLiveActivity() { noteLiveActivity(generation: generation) }
+
+    private func noteLiveActivity(generation run: UInt64) {
+        guard generation == run, isStarted, !suspended, configuration.adaptivePolling else { return }
+        lastActivity = .now
+        // 已在快速跟踪时合并密集通知，不能每写一行日志就重新遍历目录。
+        guard nextDelay > configuration.pollIntervalSeconds else { return }
+        lastCandidateRefresh = .distantPast
+        schedulePoll(after: 0)
+    }
+
+    private func schedulePoll(after delay: TimeInterval) {
+        guard isStarted, !suspended else { return }
+        maintenanceTask?.cancel()
+        nextDelay = delay
+        let run = generation
+        maintenanceTask = Task(priority: .utility) { [weak self] in
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            await self?.runScheduledPoll(generation: run)
+        }
+    }
+
+    private func runScheduledPoll(generation run: UInt64) async {
+        guard isStarted, !suspended, generation == run, !Task.isCancelled else { return }
+        // 任务持有的只是下一次等待。唤醒不能取消正在读取的记录或截断回调。
+        maintenanceTask = nil
+        await pollOnce(now: Date())
+    }
+
+    private func nextPollDelay() -> TimeInterval {
+        guard configuration.adaptivePolling else { return configuration.pollIntervalSeconds }
+        if !activeExecutionTurns.isEmpty { lastActivity = .now }
+        if let lastActivity {
+            let elapsed = lastActivity.duration(to: .now)
+            if elapsed < .seconds(2) { return configuration.pollIntervalSeconds }
+            if elapsed < .seconds(12) { return 1 }
+        }
+        // 新任务识别窗口只有五秒，事件丢失时也要留出扫描余量。
+        return changes == nil ? 1 : 4
     }
 
     private func pollOnce(now: Date) async {
         let run = generation
-        guard isStarted, pollingGeneration != run else { return }
+        guard isStarted, !suspended, pollingGeneration != run else { return }
         pollingGeneration = run
-        defer { if pollingGeneration == run { pollingGeneration = nil } }
+        defer {
+            if pollingGeneration == run {
+                pollingGeneration = nil
+                if generation == run { schedulePoll(after: nextPollDelay()) }
+            }
+        }
         if now.timeIntervalSince(lastCandidateRefresh)
             >= configuration.candidateRefreshSeconds
         {
@@ -784,16 +898,16 @@ public actor CodexLocalRolloutActivityClient {
             unsupportedMetadata = discovery.unsupportedMetadata
             lastCandidateRefresh = now
             let preferred = await preferredExecutions?() ?? []
-            guard isStarted, generation == run, !Task.isCancelled else { return }
+            guard isStarted, !suspended, generation == run, !Task.isCancelled else { return }
             let result = await executionMetadataService.read(preferred: preferred, now: now)
-            guard isStarted, generation == run, !Task.isCancelled else { return }
+            guard isStarted, !suspended, generation == run, !Task.isCancelled else { return }
             let summary = MetadataReadSummary(status: result.status, preferredCount: preferred.count,
                 memoryCount: result.identities.count, resolvedCount: result.resolvedSessions.count,
                 failedCount: result.failedSessions.count)
             if summary != lastMetadataReadSummary {
                 lastMetadataReadSummary = summary
                 await metadataReadHandler?(summary)
-                guard isStarted, generation == run, !Task.isCancelled else { return }
+                guard isStarted, !suspended, generation == run, !Task.isCancelled else { return }
             }
             let identities = Set(result.identities)
             let changed = identities.subtracting(executionMetadata)
@@ -822,21 +936,23 @@ public actor CodexLocalRolloutActivityClient {
             }
         }
 
+        // 已提交的元数据批次需要完整投递，暂停后不再开始读下一个文件。
+        guard !suspended else { return }
         let active = await activeExecutionProvider?() ?? []
-        guard isStarted, generation == run, !Task.isCancelled else { return }
+        guard isStarted, !suspended, generation == run, !Task.isCancelled else { return }
         activeExecutionTurns = Dictionary(active.prefix(128).compactMap { identity in
             identity.turnHash.map { (identity.sessionHash, $0) }
         }, uniquingKeysWith: { first, _ in first })
         for candidate in candidates {
-            guard isStarted, generation == run, !Task.isCancelled else { return }
+            guard isStarted, !suspended, generation == run, !Task.isCancelled else { return }
             await consume(candidate: candidate, generation: run)
         }
-        guard isStarted, generation == run else { return }
+        guard isStarted, !suspended, generation == run else { return }
         let next: CodexLocalActivityHealth = readFailed ? .unreadable
             : !tailStates.isEmpty ? (receivedActivity ? .receiving : .ready)
             : unsupportedMetadata ? .unsupported : .waitingForRecords
         await publishHealth(next)
-        guard isStarted, generation == run else { return }
+        guard isStarted, !suspended, generation == run else { return }
         await publishConnectionState(next == .ready || next == .receiving ? .connected : .discovering)
     }
 
@@ -921,6 +1037,7 @@ public actor CodexLocalRolloutActivityClient {
         do {
             try handle.seek(toOffset: state.offset)
             let data = try handle.read(upToCount: 1_048_576) ?? Data()
+            if !data.isEmpty { lastActivity = .now }
             state.offset = try handle.offset()
             state.pending.append(data)
             var records: [(CodexLocalRolloutDecodedRecord?, CodexLocalPublicContent?)] = []
@@ -1044,7 +1161,7 @@ public actor CodexLocalRolloutActivityClient {
                 guard isStarted, generation == run, !Task.isCancelled else { return }
             }
             if replay.isActive, !decoder.isMetadataRecoveredTurn {
-                if freshStart { receivedActivity = true }
+                if freshStart { receivedActivity = true; lastActivity = .now }
                 for record in replay.records {
                     guard isStarted, generation == run, !Task.isCancelled else { return }
                     await updateHandler?(.init(eventID: record.eventID, update: record.update,

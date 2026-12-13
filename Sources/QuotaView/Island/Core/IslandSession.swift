@@ -52,11 +52,12 @@ enum IslandScreenSelection {
 struct IslandPointerScreenDwell {
     private var candidate: String?
     private var since: TimeInterval = 0
+    var deadline: TimeInterval? { candidate == nil ? nil : since + 0.15 }
     mutating func reset() { candidate = nil }
     mutating func destination(pointer: String?, current: String?, blocked: Bool, now: TimeInterval) -> String? {
         guard !blocked, let pointer, pointer != current else { reset(); return nil }
         guard candidate == pointer else { candidate = pointer; since = now; return nil }
-        guard now - since >= 0.15 else { return nil }
+        guard now >= since + 0.15 else { return nil }
         reset()
         return pointer
     }
@@ -65,14 +66,18 @@ struct IslandPointerScreenDwell {
 @MainActor
 final class IslandSession {
     var onWake: (() -> Void)?
+    var onSuspensionChanged: ((Bool) -> Void)?
     let model = IslandLiveStore(archiveDefaults: .standard)
-    let board = IslandBoardController()
+    let board: IslandBoardController
     private var clock: Timer?
+    private var minuteTick: DispatchWorkItem?
+    private var focusCheck: DispatchWorkItem?
     private var contentRefresh: DispatchWorkItem?
     private var stateRefresh: DispatchWorkItem?
     private var followsFocus = false
     private var followsPointer = false
-    private var pointerClock: Timer?
+    private var pointerCheck: DispatchWorkItem?
+    private var pointerDeadline: TimeInterval?
     private var pointerScreens: [(screen: NSScreen, id: String)] = []
     private var pointerDwell = IslandPointerScreenDwell()
     private var fixedScreenID = ""
@@ -95,7 +100,9 @@ final class IslandSession {
     private var islandMaterial: AppPreferences.IslandMaterial = .liquidGlass
     private var islandGlassAppearance: AppPreferences.IslandGlassAppearance = .dark
     private var progressEffect: AppPreferences.CodexActivityProgressEffect = .dropField
-    private var locked = false
+    private enum PauseReason { case screenLock, displaySleep, systemSleep }
+    private var pauses: Set<PauseReason> = []
+    private var locked: Bool { !pauses.isEmpty }
     private var observations: [NSObjectProtocol] = []
     private var lockObservations: [NSObjectProtocol] = []
     private var privacy = false
@@ -114,7 +121,16 @@ final class IslandSession {
             DispatchQueue.main.async(execute: work)
         }
     }
-    init() {
+    init(presentsWindows: Bool = true) {
+        board = IslandBoardController(presentsWindows: presentsWindows)
+        board.onPointerEvent = { [weak self] type in
+            guard let self, enabled, !locked, pointerScreens.count > 1 else { return }
+            if followsPointer {
+                trackPointerScreen()
+            } else if followsFocus && (type == .leftMouseUp || type == .rightMouseUp) {
+                followActiveWindow()
+            }
+        }
         board.onSelect = { [weak self] in self?.model.select($0) }
         board.state.onArchive = { [weak self] in self?.model.archiveFromIsland($0) }
         board.onConfirmation = { [weak self] id, rid, decision in self?.model.submit(id, requestID: rid, decision: decision) }
@@ -127,27 +143,33 @@ final class IslandSession {
             let work = DispatchWorkItem { [weak self] in self?.contentRefresh = nil; self?.refresh() }
             contentRefresh = work; DispatchQueue.main.asyncAfter(deadline: .now() + (board.state.compact ? 0.5 : 0.1), execute: work)
         }
+        observations.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        })
         let distributed = DistributedNotificationCenter.default()
         for (name, value) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
             lockObservations.append(distributed.addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setLocked(value) }
+                MainActor.assumeIsolated { self?.setPaused(.screenLock, value) }
             })
         }
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+        let signals: [(Notification.Name, PauseReason, Bool)] = [
+            (NSWorkspace.willSleepNotification, .systemSleep, true),
+            (NSWorkspace.didWakeNotification, .systemSleep, false),
+            (NSWorkspace.screensDidSleepNotification, .displaySleep, true),
+            (NSWorkspace.screensDidWakeNotification, .displaySleep, false)
+        ]
+        for (name, reason, paused) in signals {
             observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setLocked(true) }
-            })
-        }
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setLocked(false) }
+                MainActor.assumeIsolated { self?.setPaused(reason, paused) }
             })
         }
     }
     func update(english: Bool, remaining: Int?, enabled: Bool, privacy: Bool, weeklyRemaining: Int? = nil, quotaResetsAt: Date? = nil, usageSnapshot: CurrentCodexPresentation? = nil, usageState: IslandUsagePresentation.State = .loading, usageOptions: IslandUsageOptions = .init(), cardOptions: IslandTaskCardOptions = .init(), progressEffect: AppPreferences.CodexActivityProgressEffect = .dropField, automaticPopupEnabled: Bool = true, automaticPopupDuration: Int = AppPreferences.CodexActivityAutomaticPopupTiming.defaultDuration, expandedWidth: Double = AppPreferences.IslandExpandedWidth.defaultValue, islandMaterial: AppPreferences.IslandMaterial = .liquidGlass, islandGlassAppearance: AppPreferences.IslandGlassAppearance = .dark, islandGlassDegree: Double = AppPreferences.IslandGlassDegree.defaultValue, islandGlassTint: Double = AppPreferences.IslandGlassTint.defaultValue, islandFloatingUsageEnabled: Bool = true, backgroundMemorySnapshots: [CodexActivitySnapshot] = [], followsFocus: Bool = false, followsPointer: Bool = false, fixedScreenID: String = "", language: AppPreferences.Language? = nil) {
         self.followsFocus = followsFocus
-        if self.followsPointer != followsPointer { pointerDwell.reset() }
+        if self.followsPointer != followsPointer { resetPointerDwell() }
         self.followsPointer = followsPointer
         self.fixedScreenID = fixedScreenID
         self.backgroundMemorySnapshots = backgroundMemorySnapshots
@@ -169,7 +191,6 @@ final class IslandSession {
         if self.privacy != privacy { self.privacy = privacy; board.state.clearDrafts() }
         self.language = language
         self.english = english; self.remaining = remaining; self.enabled = enabled
-        updateClock()
         // A source batch can update connection, titles, usage and activity in
         // one main-loop turn. Publish its latest display once. Direct selection
         // and approval callbacks still use the synchronous model.onChange path.
@@ -179,54 +200,130 @@ final class IslandSession {
         DispatchQueue.main.async(execute: work)
     }
     private func updateClock() {
-        if enabled && !locked && clock == nil {
-            clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            }; clock?.tolerance = 0.2
-        } else if !enabled || locked { clock?.invalidate(); clock = nil }
-    }
-    private func updatePointerTracking() {
-        // Cache topology on the existing refresh cadence, not on every sample.
-        pointerScreens = NSScreen.screens.map { ($0, IslandScreenSelection.identifier($0)) }
-        guard followsPointer, enabled, !locked, pointerScreens.count > 1 else {
-            pointerClock?.invalidate(); pointerClock = nil; pointerDwell.reset()
+        let state = board.state
+        let active = state.display.map { !$0.state.tasks.isEmpty && !$0.state.allCompleted } ?? false
+        // 进度、用时和等待中的审批需要秒级推进。弹窗及完成提示已有独立的到期回调。
+        if enabled && !locked && (active || state.attentionCount > 0) {
+            if clock == nil {
+                clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
+                }
+                clock?.tolerance = 0.2
+            }
+        } else {
+            clock?.invalidate()
+            clock = nil
+        }
+        scheduleFocusCheck()
+        let now = Date()
+        guard clock == nil, enabled, !locked, state.showsFloatingUsage, usageState.isCurrent,
+              usageSnapshot?.quotaWindows.contains(where: { ($0.resetsAt ?? .distantPast) > now }) == true else {
+            minuteTick?.cancel()
+            minuteTick = nil
             return
         }
-        guard pointerClock == nil else { return }
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackPointerScreen() }
+        // 空闲时只推进浮动额度自己的分钟值，不重算整个任务列表。
+        guard minuteTick == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            minuteTick = nil
+            board.state.floatingUsageClock.advance(to: Date())
+            updateClock()
         }
-        timer.tolerance = 0.01
-        pointerClock = timer
-        RunLoop.main.add(timer, forMode: .common)
+        minuteTick = work
+        let delay = 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
+
+    private func followActiveWindow() {
+        guard enabled, !locked, followsFocus, !followsPointer, pointerScreens.count > 1,
+              let target = IslandScreenSelection.target(followsFocus: true, fixedID: fixedScreenID, previous: board.screen)
+        else { return }
+        board.move(to: target)
+    }
+
+    private func scheduleFocusCheck() {
+        // 同一应用用键盘跨屏切换窗口不会发激活通知。只在用户单独开启“跟随活动窗口”
+        // 且没有任务时钟时兜底，不监听键盘，也不重算任务或重绘静置的窗口。
+        guard enabled, !locked, followsFocus, !followsPointer, pointerScreens.count > 1, clock == nil else {
+            focusCheck?.cancel()
+            focusCheck = nil
+            return
+        }
+        guard focusCheck == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            focusCheck = nil
+            followActiveWindow()
+            scheduleFocusCheck()
+        }
+        focusCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func resetPointerDwell() {
+        pointerCheck?.cancel()
+        pointerCheck = nil
+        pointerDeadline = nil
+        pointerDwell.reset()
+    }
+
     private func trackPointerScreen() {
+        guard followsPointer, enabled, !locked, pointerScreens.count > 1 else {
+            resetPointerDwell()
+            return
+        }
         let point = NSEvent.mouseLocation
         let target = pointerScreens.first { $0.screen.frame.contains(point) }
         let current = pointerScreens.first { $0.screen == board.screen }?.id
-        guard let id = pointerDwell.destination(pointer: target?.id, current: current,
-            blocked: NSEvent.pressedMouseButtons != 0 || board.blocksPointerScreenSwitch,
-            now: ProcessInfo.processInfo.systemUptime),
-            let next = pointerScreens.first(where: { $0.id == id })?.screen else { return }
-        // Moving geometry must not rebuild task data or reset the selected conversation.
-        board.move(to: next)
+        guard target?.id != current else { resetPointerDwell(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let id = pointerDwell.destination(pointer: target?.id, current: current,
+            blocked: NSEvent.pressedMouseButtons != 0 || board.blocksPointerScreenSwitch, now: now),
+           let next = pointerScreens.first(where: { $0.id == id })?.screen {
+            resetPointerDwell()
+            board.move(to: next)
+            return
+        }
+        // 在同一块屏幕上继续移动不会推迟截止时间，静止时也能完成第一次切换。
+        guard pointerDeadline != pointerDwell.deadline else { return }
+        pointerCheck?.cancel()
+        pointerCheck = nil
+        pointerDeadline = pointerDwell.deadline
+        guard let deadline = pointerDeadline else { return }
+        let check = DispatchWorkItem { [weak self] in
+            self?.pointerDeadline = nil
+            self?.pointerCheck = nil
+            self?.trackPointerScreen()
+        }
+        pointerCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now), execute: check)
     }
-    private func setLocked(_ value: Bool) {
-        locked = value; board.state.clearDrafts(); contentRefresh?.cancel(); contentRefresh = nil
-        if !value { model.setConnection(.discovering); onWake?() }
-        updateClock(); refresh()
+    private func setPaused(_ reason: PauseReason, _ value: Bool) {
+        // 屏幕点亮、系统唤醒和账户解锁可能乱序到达，全部解除后才恢复。
+        let wasLocked = locked
+        if value { pauses.insert(reason) } else { pauses.remove(reason) }
+        guard wasLocked != locked else { return }
+        board.state.clearDrafts()
+        onSuspensionChanged?(locked)
+        if !locked { model.setConnection(.discovering); onWake?() }
+        refresh()
     }
     private func refresh() {
         stateRefresh?.cancel(); stateRefresh = nil
         contentRefresh?.cancel(); contentRefresh = nil
-        updatePointerTracking()
-        if (!enabled || locked) && !board.isVisible { return }
+        if !enabled || locked {
+            resetPointerDwell()
+            updateClock()
+            if !board.isVisible { return }
+        }
+        pointerScreens = NSScreen.screens.map { ($0, IslandScreenSelection.identifier($0)) }
         model.preservedID = board.state.detailID
         if followsPointer {
             if !pointerScreens.contains(where: { $0.screen == board.screen }) {
                 board.screen = pointerScreens.first { $0.screen.frame.contains(NSEvent.mouseLocation) }?.screen
                     ?? pointerScreens.first?.screen
-                pointerDwell.reset()
+                resetPointerDwell()
             }
         } else {
             board.screen = IslandScreenSelection.target(followsFocus: followsFocus, fixedID: fixedScreenID, previous: board.screen)
@@ -252,9 +349,14 @@ final class IslandSession {
         display.backgroundMemorySnapshots = backgroundMemorySnapshots
         board.update(model: display,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        updateClock()
+        if followsPointer { trackPointerScreen() }
     }
     func stop() {
-        pointerClock?.invalidate(); pointerClock = nil; pointerDwell.reset()
+        enabled = false
+        resetPointerDwell()
+        minuteTick?.cancel(); minuteTick = nil
+        focusCheck?.cancel(); focusCheck = nil
         stateRefresh?.cancel(); stateRefresh = nil
         clock?.invalidate(); clock = nil; contentRefresh?.cancel(); contentRefresh = nil
         observations.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; observations.removeAll()

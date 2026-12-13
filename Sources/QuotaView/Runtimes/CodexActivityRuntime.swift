@@ -255,7 +255,12 @@ final class CodexActivityRuntime: ObservableObject {
         )
         environmentInspector = hookEnvironmentInspector ?? CodexActivityEnvironmentInspector(dataDirectoryURL: root)
 
-        liveIsland.onWake = { [weak self] in self?.recheckAutomaticConnection() }
+        liveIsland.onSuspensionChanged = { [weak self] suspended in
+            Task { @MainActor [weak self] in
+                await self?.store.setLocalDiscoverySuspended(suspended)
+            }
+        }
+        liveIsland.onWake = { [weak self] in self?.recheckAutomaticConnection(refreshLocal: false) }
         store.localPublicContentDidReceive = { [weak self] content in
             self?.liveIsland.model.receiveLocalContent(content)
             self?.refreshSharedQuestionsIfNeeded()
@@ -778,11 +783,11 @@ final class CodexActivityRuntime: ObservableObject {
         }
     }
 
-    func recheckAutomaticConnection() {
+    func recheckAutomaticConnection(refreshLocal: Bool = true) {
         guard !isChangingDataDirectory else { return }
         directorySelectionFailed = false
         if isRunning { startDesktopObservation() }
-        Task { await store.recheckLocalDiscovery() }
+        if refreshLocal { Task { await store.recheckLocalDiscovery() } }
     }
 
     var usesCustomDataDirectory: Bool { defaults.string(forKey: Self.dataDirectoryKey) != nil }

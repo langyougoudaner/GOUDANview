@@ -861,6 +861,10 @@ final class CodexActivityStore: ObservableObject {
         updateAutomaticConnection(next)
     }
 
+    func setLocalDiscoverySuspended(_ value: Bool) async {
+        await localRolloutActivityClient.setSuspended(value)
+    }
+
     func recheckLocalDiscovery() async { await localRolloutActivityClient.recheck() }
 
     @discardableResult
@@ -1542,6 +1546,10 @@ final class CodexActivityStore: ObservableObject {
         }
         CodexActivityDiagnostics.record(delivery: delivery,
             outcome: before != snapshot ? "task_applied" : "task_ignored")
+        // 本地回放不能唤醒自己。实时 Hook 和桌面事件到达时提前结束空闲等待。
+        if nativeIsRunning, delivery.source == .liveSocket || delivery.source == .liveQueue {
+            await localRolloutActivityClient.noteLiveActivity()
+        }
     }
 
     private func rememberHookExecution(_ event: CodexActivityEvent) {

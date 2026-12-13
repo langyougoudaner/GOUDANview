@@ -51,6 +51,9 @@ final class GOUDANCalendarHoverContainer: NSView {
     let outerGlassInset: CGFloat
     let onPointerEntered: () -> Void
     let onPointerExited: () -> Void
+    var bridge: NSRect = .zero {
+        didSet { if oldValue != bridge { updateTrackingAreas() } }
+    }
 
     init(
         frame: NSRect,
@@ -72,13 +75,12 @@ final class GOUDANCalendarHoverContainer: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        // 透明阴影不参与悬停，只保留图标到卡片的窄通道。
+        for rect in [visibleCardRect, bridge.intersection(bounds)] where !rect.isEmpty {
+            addTrackingArea(NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
+                                           owner: self, userInfo: nil))
+        }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -160,11 +162,10 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     private weak var calendarHostingView: NSView?
     private var calendarModel: CalendarWorkbenchV5Model?
     private var outsideClickMonitor: Any?
-    private var hoverPollTimer: Timer?
+    private var statusTracking: NSTrackingArea?
     private var hoverOpenWorkItem: DispatchWorkItem?
     private var hoverCloseWorkItem: DispatchWorkItem?
     private var midnightWorkItem: DispatchWorkItem?
-    private var pointerInsideStatus = false
     private var hoverDismissArmed = false
     private var awaitingFirstPointerEntry = false
     private var isExplicitlyPinned = false
@@ -186,15 +187,30 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     }
 
     func start() {
+        guard statusTracking == nil else { return }
         setupStatusItem()
-        startHoverPolling()
+        if let button = calendarStatusItem?.button, statusTracking == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            button.addTrackingArea(area)
+            statusTracking = area
+        }
+        store.onSaveFailure = { [weak self] reason in
+            self?.showStorageWarning("本次更改未能完整保存。请检查资料目录。\n" + reason)
+        }
+        if store.loadState == .failed {
+            showStorageWarning("工作台资料读取失败，已暂停保存和提醒同步。请先检查原文件和 .bak 备份，修复后重新启动。")
+        }
         observeCalendarAppearance()
         scheduleMidnightRefresh()
     }
 
     func stop() {
-        hoverPollTimer?.invalidate()
-        hoverPollTimer = nil
+        if let statusTracking { calendarStatusItem?.button?.removeTrackingArea(statusTracking) }
+        statusTracking = nil
+        if let calendarStatusItem { NSStatusBar.system.removeStatusItem(calendarStatusItem) }
+        calendarStatusItem = nil
+        cancellables.removeAll()
         hoverOpenWorkItem?.cancel()
         hoverCloseWorkItem?.cancel()
         midnightWorkItem?.cancel()
@@ -396,95 +412,62 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
 
     // MARK: - Bulletproof Hover Open & Auto-Dismiss
 
-    private func startHoverPolling() {
-        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.pollStatusHover() }
+    private func showStorageWarning(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "工作台资料需要检查"
+        alert.informativeText = message + "\n" + store.dataDirectoryDisplayPath
+        alert.runModal()
+    }
+
+    @objc func mouseEntered(with event: NSEvent) {
+        guard event.trackingArea === statusTracking, activeContextMenu == nil else { return }
+        if calendarPanel?.isVisible == true {
+            enteredCalendarRegion()
+            return
         }
-        RunLoop.main.add(timer, forMode: .common)
-        hoverPollTimer = timer
+        hoverOpenWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.activeContextMenu == nil,
+                  self.calendarAnchorRect?.contains(NSEvent.mouseLocation) == true else { return }
+            self.openCalendar(pinned: false)
+        }
+        hoverOpenWorkItem = work
+        // 短暂停留过滤横向划过，离开时立即取消。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: work)
+    }
+
+    @objc func mouseExited(with event: NSEvent) {
+        guard event.trackingArea === statusTracking else { return }
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        exitedCalendarRegion()
+    }
+
+    private func enteredCalendarRegion() {
+        guard activeContextMenu == nil, calendarPanel?.isVisible == true else { return }
+        awaitingFirstPointerEntry = false
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        if visibilityTransition.isDismissing { openCalendar(pinned: false) }
+    }
+
+    private func exitedCalendarRegion() {
+        guard hoverDismissArmed, !isExplicitlyPinned, !awaitingFirstPointerEntry,
+              !visibilityTransition.isDismissing, calendarPanel?.isVisible == true else { return }
+        scheduleHoverClose()
     }
 
     private func isPointerInsideVisibleCalendar(_ pointer: NSPoint) -> Bool {
-        guard let panel = calendarPanel, panel.isVisible else { return false }
-        let visibleGlass = panel.frame.insetBy(dx: outerGlassInset, dy: outerGlassInset)
-        if visibleGlass.contains(pointer) {
-            return true
-        }
-        // Narrow vertical corridor from menu bar icon down to the glass top edge
-        // so gliding down into the calendar never flickers or dismisses early.
-        if let anchor = calendarAnchorRect {
-            let bridgeMinY = min(visibleGlass.maxY, anchor.minY)
-            let bridgeMaxY = max(visibleGlass.maxY, anchor.minY) + 4
-            let bridge = NSRect(
-                x: anchor.minX - 24,
-                y: bridgeMinY,
-                width: anchor.width + 48,
-                height: max(8, bridgeMaxY - bridgeMinY)
-            )
-            if bridge.contains(pointer) {
-                return true
-            }
-        }
-        return false
+        guard let panel = calendarPanel, panel.isVisible,
+              let container = panel.contentView as? GOUDANCalendarHoverContainer else { return false }
+        let local = container.convert(panel.convertPoint(fromScreen: pointer), from: nil)
+        return container.bounds.insetBy(dx: outerGlassInset, dy: outerGlassInset).contains(local)
+            || container.bridge.contains(local)
     }
 
     private func isEditingTextInCalendar() -> Bool {
         guard let panel = calendarPanel, panel.isKeyWindow else { return false }
         return panel.firstResponder is NSTextView
-    }
-
-    private func pollStatusHover() {
-        guard activeContextMenu == nil else { return }
-        let pointer = NSEvent.mouseLocation
-        let inStatus = calendarAnchorRect?.insetBy(dx: -4, dy: -4).contains(pointer) ?? false
-        let inVisibleCalendar = isPointerInsideVisibleCalendar(pointer)
-        let inRegion = inStatus || inVisibleCalendar
-
-        // 1. Trigger hover-open when entering the menu bar calendar icon
-        if inStatus && !pointerInsideStatus {
-            pointerInsideStatus = true
-            hoverCloseWorkItem?.cancel()
-            hoverCloseWorkItem = nil
-            if visibilityTransition.isDismissing {
-                openCalendar(pinned: isExplicitlyPinned)
-            } else if calendarPanel?.isVisible != true {
-                hoverOpenWorkItem?.cancel()
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self else { return }
-                    let nowPointer = NSEvent.mouseLocation
-                    let stillInStatus = self.calendarAnchorRect?.insetBy(dx: -4, dy: -4).contains(nowPointer) ?? false
-                    guard stillInStatus else { return }
-                    self.openCalendar(pinned: false)
-                }
-                hoverOpenWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
-            }
-        } else if !inStatus && pointerInsideStatus {
-            pointerInsideStatus = false
-            hoverOpenWorkItem?.cancel()
-            hoverOpenWorkItem = nil
-        }
-
-        // 2. Manage auto-dismiss whenever the panel is visible in hover mode
-        guard let panel = calendarPanel, panel.isVisible else { return }
-
-        if inRegion {
-            awaitingFirstPointerEntry = false
-            hoverCloseWorkItem?.cancel()
-            hoverCloseWorkItem = nil
-            if visibilityTransition.isDismissing {
-                openCalendar(pinned: isExplicitlyPinned)
-            }
-            return
-        }
-
-        // Pointer is outside the visible glass card & menu bar icon.
-        guard !visibilityTransition.isDismissing, hoverDismissArmed, !isExplicitlyPinned, !awaitingFirstPointerEntry else { return }
-        guard !isEditingTextInCalendar() else { return }
-
-        if hoverCloseWorkItem == nil {
-            scheduleHoverClose()
-        }
     }
 
     private func scheduleHoverClose() {
@@ -500,7 +483,7 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
                   let panel = self.calendarPanel,
                   panel.isVisible else { return }
             let pointer = NSEvent.mouseLocation
-            let inStatus = self.calendarAnchorRect?.insetBy(dx: -4, dy: -4).contains(pointer) ?? false
+            let inStatus = self.calendarAnchorRect?.contains(pointer) ?? false
             if inStatus || self.isPointerInsideVisibleCalendar(pointer) {
                 return
             }
@@ -532,6 +515,10 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
     }
 
     func openCalendar(pinned: Bool, awaitFirstEntry: Bool = false) {
+        guard store.loadState != .failed else {
+            if pinned { showStorageWarning("日历已暂停编辑。请检查工作台文件和 .bak 备份，修复后重新启动。") }
+            return
+        }
         hoverOpenWorkItem?.cancel()
         hoverOpenWorkItem = nil
         hoverCloseWorkItem?.cancel()
@@ -557,6 +544,12 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
 
         if wasHidden {
             positionPanel(panel)
+            if let container = panel.contentView as? GOUDANCalendarHoverContainer, let anchor = calendarAnchorRect {
+                let origin = panel.convertPoint(fromScreen: NSPoint(x: anchor.minX, y: anchor.minY))
+                let top = container.bounds.maxY - outerGlassInset
+                container.bridge = NSRect(x: origin.x - 24, y: top, width: anchor.width + 48,
+                                          height: max(0, origin.y - top))
+            }
         }
 
         if wasHidden || wasDismissing {
@@ -770,6 +763,13 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         calendarPanel = panel
         applyCalendarAppearance(store.calendarAppearance)
 
+        // 编辑时移出不打断输入，结束编辑后再检查一次位置。
+        NotificationCenter.default.publisher(for: NSText.didEndEditingNotification)
+            .sink { [weak self, weak panel] note in
+                guard let editor = note.object as? NSTextView, editor.window === panel else { return }
+                self?.exitedCalendarRegion()
+            }.store(in: &cancellables)
+
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak panel] _ in
             DispatchQueue.main.async {
                 guard let self, self.calendarPanel === panel, let panel, panel.isVisible, !self.visibilityTransition.isDismissing else { return }
@@ -788,14 +788,8 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         let container = GOUDANCalendarHoverContainer(
             frame: frame,
             outerGlassInset: outerGlassInset,
-            onPointerEntered: { [weak self] in
-                self?.awaitingFirstPointerEntry = false
-                self?.hoverCloseWorkItem?.cancel()
-                self?.hoverCloseWorkItem = nil
-            },
-            onPointerExited: { [weak self] in
-                self?.pollStatusHover()
-            }
+            onPointerEntered: { [weak self] in self?.enteredCalendarRegion() },
+            onPointerExited: { [weak self] in self?.exitedCalendarRegion() }
         )
         container.wantsLayer = true
         container.layer?.masksToBounds = false

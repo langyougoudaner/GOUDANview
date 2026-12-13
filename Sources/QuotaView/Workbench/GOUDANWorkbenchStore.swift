@@ -8,7 +8,7 @@ enum CalendarGlassStyle: String, Codable, CaseIterable {
 
 /// Independent persistence model for GOUDANview's calendar tasks and quick prompts.
 /// Never overwrites or modifies Desktop Sentry's Application Support files.
-struct GOUDANWorkbenchEnvelope: Codable {
+struct GOUDANWorkbenchEnvelope: Codable, Equatable {
     var schemaVersion: Int = 1
     var tasks: [TaskItem] = []
     var prompts: [PromptItem] = []
@@ -25,8 +25,8 @@ struct GOUDANWorkbenchEnvelope: Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
-        tasks = try c.decodeIfPresent([TaskItem].self, forKey: .tasks) ?? []
-        prompts = try c.decodeIfPresent([PromptItem].self, forKey: .prompts) ?? []
+        tasks = try c.decode([TaskItem].self, forKey: .tasks)
+        prompts = try c.decode([PromptItem].self, forKey: .prompts)
         quickMenuPromptIDs = try c.decodeIfPresent([UUID].self, forKey: .quickMenuPromptIDs) ?? []
         copyHistory = try c.decodeIfPresent([CopyHistoryEntry].self, forKey: .copyHistory) ?? []
         soundEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundEnabled) ?? true
@@ -85,6 +85,58 @@ private extension JSONDecoder {
     }
 }
 
+// 初始化后只在串行 ioQueue 上读写。用最后成功落盘的值判断变更，
+// 这样快速编辑后撤销、排队中的旧保存和退出补写都走同一套判断。
+private final class WorkbenchDiskState: @unchecked Sendable {
+    typealias Metadata = [UUID: V5TaskMetadata]
+    var envelope = GOUDANWorkbenchEnvelope()
+    var metadata: Metadata = [:]
+    var mainBytes: Data?
+    var metaBytes: Data?
+
+    static func read(_ url: URL) throws -> Data? {
+        do { return try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    func save(_ next: GOUDANWorkbenchEnvelope, _ nextMeta: Metadata, main: URL, meta: URL) throws {
+        let mainChanged = next != envelope
+        let metaChanged = nextMeta != metadata
+        guard mainChanged || metaChanged else { return }
+        // 外部修复、删除或另一实例写入后，不能再用启动时的旧快照覆盖。
+        guard try Self.read(main) == mainBytes, try Self.read(meta) == metaBytes else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let mainData = mainChanged ? try encoder.encode(next) : nil
+        let metaData = metaChanged ? try encoder.encode(V5TaskMetadataStore.Envelope(tasks: nextMeta)) : nil
+        try FileManager.default.createDirectory(at: main.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // 两个备份都准备好才替换原件，副文件备份失败时不能先更新主文件。
+        if let mainData { try Self.backUp(main, valid: mainBytes ?? mainData) }
+        if let metaData { try Self.backUp(meta, valid: metaBytes ?? metaData) }
+        if let mainData {
+            try mainData.write(to: main, options: .atomic)
+            mainBytes = mainData
+            envelope = next
+        }
+        if let metaData {
+            try metaData.write(to: meta, options: .atomic)
+            metaBytes = metaData
+            metadata = nextMeta
+        }
+    }
+
+    private static func backUp(_ file: URL, valid: Data) throws {
+        let backup = file.appendingPathExtension("bak")
+        // 首次保存也留一份可恢复数据。备份失败时保留原件，下次继续尝试。
+        if try read(backup) != valid {
+            try valid.write(to: backup, options: .atomic)
+        }
+    }
+}
+
 @MainActor
 final class GOUDANWorkbenchStore: ObservableObject {
     static let maxQuickPrompts = 6
@@ -110,16 +162,22 @@ final class GOUDANWorkbenchStore: ObservableObject {
     private let dataDirectoryURL: URL
     private let workbenchFileURL: URL
     private let metadataStore: V5TaskMetadataStore
-    private let reminderScheduler = V5TaskNotificationScheduler()
+    private let reminderScheduler: V5TaskNotificationScheduler?
+    enum LoadState { case firstLaunch, loaded, failed }
+    private(set) var loadState: LoadState = .firstLaunch
+    private let disk = WorkbenchDiskState()
+    var onSaveFailure: ((String) -> Void)?
     private let ioQueue = DispatchQueue(label: "com.goudanview.workbench-io", qos: .utility)
     private var saveWorkItem: DispatchWorkItem?
     private var copyToastWorkItem: DispatchWorkItem?
 
     var onTasksOrPromptsChanged: (() -> Void)?
 
-    init(isPreviewMode: Bool = false) {
+    init(isPreviewMode: Bool = false, dataDirectory: URL? = nil) {
+        // 独立资料目录不能清掉正式应用的系统提醒。
+        reminderScheduler = dataDirectory == nil ? V5TaskNotificationScheduler() : nil
         self.isPreviewMode = isPreviewMode
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = dataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("GOUDANview", isDirectory: true)
         self.dataDirectoryURL = base
         self.workbenchFileURL = base.appendingPathComponent("workbench.json")
@@ -336,6 +394,7 @@ final class GOUDANWorkbenchStore: ObservableObject {
         guard !isPreviewMode else {
             return "预览模式不读取真实桌面哨兵数据。"
         }
+        guard loadState != .failed else { return "工作台读取失败，已暂停导入以保护原件。" }
         guard FileManager.default.fileExists(atPath: Self.desktopSentryDataURL.path) else {
             return "未找到桌面哨兵数据目录（~/Library/Application Support/DesktopSentry/data.json）。"
         }
@@ -376,7 +435,7 @@ final class GOUDANWorkbenchStore: ObservableObject {
             }
 
             syncReminders(requestAuthorizationIfNeeded: false)
-            saveImmediately()
+            guard saveImmediately() else { return "导入内容未能完整保存，请检查资料目录。" }
             onTasksOrPromptsChanged?()
             return "已从桌面哨兵只读导入 \(newTasks.count) 条新待办、\(newPrompts.count) 条新提示词（原数据未改动）。"
         } catch {
@@ -387,15 +446,34 @@ final class GOUDANWorkbenchStore: ObservableObject {
     // MARK: - Persistence
 
     private func loadFromDisk() {
-        var loadedEnvelope = GOUDANWorkbenchEnvelope()
-        if FileManager.default.fileExists(atPath: workbenchFileURL.path) {
-            do {
-                let data = try Data(contentsOf: workbenchFileURL)
-                let decoder = JSONDecoder.makeGoudanCompatible()
-                loadedEnvelope = try decoder.decode(GOUDANWorkbenchEnvelope.self, from: data)
-            } catch {
-                NSLog("[GOUDANWorkbenchStore] load failed: %@", error.localizedDescription)
+        let loadedEnvelope: GOUDANWorkbenchEnvelope
+        let loadedMeta: WorkbenchDiskState.Metadata
+        do {
+            let main = try WorkbenchDiskState.read(workbenchFileURL)
+            let meta = try WorkbenchDiskState.read(metadataStore.fileURL)
+            // 有备份却找不到原件时，也要保护最后一份可恢复的资料。
+            if main == nil && (meta != nil || FileManager.default.fileExists(atPath: workbenchFileURL.appendingPathExtension("bak").path)) {
+                throw CocoaError(.fileReadNoSuchFile)
             }
+            if meta == nil && FileManager.default.fileExists(atPath: metadataStore.fileURL.appendingPathExtension("bak").path) {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            let decoder = JSONDecoder.makeGoudanCompatible()
+            loadedEnvelope = try main.map { try decoder.decode(GOUDANWorkbenchEnvelope.self, from: $0) } ?? .init()
+            let companion = try meta.map { try decoder.decode(V5TaskMetadataStore.Envelope.self, from: $0) }
+            guard loadedEnvelope.schemaVersion == 1, (companion?.schemaVersion ?? 1) == 1,
+                  Set(loadedEnvelope.tasks.map(\.id)).count == loadedEnvelope.tasks.count,
+                  Set(loadedEnvelope.prompts.map(\.id)).count == loadedEnvelope.prompts.count else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            loadedMeta = companion?.tasks ?? [:]
+            disk.mainBytes = main
+            disk.metaBytes = meta
+            loadState = main == nil ? .firstLaunch : .loaded
+        } catch {
+            loadState = .failed
+            NSLog("[GOUDANWorkbenchStore] load failed: %@", error.localizedDescription)
+            return
         }
         self.tasks = loadedEnvelope.tasks
         self.prompts = loadedEnvelope.prompts
@@ -407,13 +485,14 @@ final class GOUDANWorkbenchStore: ObservableObject {
         self.calendarGlassStyle = CalendarGlassStyle(rawValue: loadedEnvelope.calendarGlassStyleRaw) ?? .regular
         self.calendarGlassOpacity = min(0.75, max(0.0, loadedEnvelope.calendarGlassOpacity))
 
-        let loadedMeta = metadataStore.loadRecoveringCorruption()
         self.v5Metadata = V5TaskMetadataMigration.merge(
             tasks: loadedEnvelope.tasks,
             existing: loadedMeta,
             defaultDate: Date(),
             calendar: .autoupdatingCurrent
         )
+        disk.envelope = makeEnvelope()
+        disk.metadata = v5Metadata
         syncReminders(requestAuthorizationIfNeeded: false)
     }
 
@@ -447,9 +526,9 @@ final class GOUDANWorkbenchStore: ObservableObject {
     }
 
     private func syncReminders(requestAuthorizationIfNeeded: Bool) {
-        guard !isPreviewMode else { return }
+        guard !isPreviewMode, loadState != .failed else { return }
         let reminders = V5TaskReminderPlanner.pendingRequests(tasks: tasks, metadata: v5Metadata)
-        reminderScheduler.sync(
+        reminderScheduler?.sync(
             reminders,
             requestAuthorizationIfNeeded: requestAuthorizationIfNeeded && !reminders.isEmpty
         )
@@ -470,54 +549,44 @@ final class GOUDANWorkbenchStore: ObservableObject {
     }
 
     func scheduleSave() {
-        guard !isPreviewMode else { return }
+        guard !isPreviewMode, loadState != .failed else { return }
         saveWorkItem?.cancel()
-        let envelope = makeEnvelope()
-        let metadata = v5Metadata
-        let dir = dataDirectoryURL
-        let file = workbenchFileURL
-        let metaStore = metadataStore
-        let queue = ioQueue
-        let work = DispatchWorkItem {
-            queue.async {
-                Self.writeSnapshot(envelope: envelope, metadata: metadata, dir: dir, file: file, metaStore: metaStore)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.saveWorkItem = nil
+            let snapshot = self.makeEnvelope()
+            let metadata = self.v5Metadata
+            self.ioQueue.async { [disk = self.disk, main = self.workbenchFileURL, meta = self.metadataStore.fileURL, weak self] in
+                do { try disk.save(snapshot, metadata, main: main, meta: meta) }
+                catch {
+                    DispatchQueue.main.async { [weak self] in self?.reportFailure(error) }
+                }
             }
         }
         saveWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    func saveImmediately() {
-        guard !isPreviewMode else { return }
+    @discardableResult
+    func saveImmediately() -> Bool {
+        guard !isPreviewMode, loadState != .failed else { return false }
         saveWorkItem?.cancel()
         saveWorkItem = nil
-        let envelope = makeEnvelope()
+        let snapshot = makeEnvelope()
         let metadata = v5Metadata
-        let dir = dataDirectoryURL
-        let file = workbenchFileURL
-        let metaStore = metadataStore
-        ioQueue.sync {
-            Self.writeSnapshot(envelope: envelope, metadata: metadata, dir: dir, file: file, metaStore: metaStore)
+        do {
+            try ioQueue.sync {
+                try disk.save(snapshot, metadata, main: workbenchFileURL, meta: metadataStore.fileURL)
+            }
+            return true
+        } catch {
+            reportFailure(error)
+            return false
         }
     }
 
-    private nonisolated static func writeSnapshot(
-        envelope: GOUDANWorkbenchEnvelope,
-        metadata: [UUID: V5TaskMetadata],
-        dir: URL,
-        file: URL,
-        metaStore: V5TaskMetadataStore
-    ) {
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(envelope)
-            try data.write(to: file, options: .atomic)
-            try metaStore.save(metadata)
-        } catch {
-            NSLog("[GOUDANWorkbenchStore] save failed: %@", error.localizedDescription)
-        }
+    private func reportFailure(_ error: Error) {
+        NSLog("[GOUDANWorkbenchStore] save failed: %@", error.localizedDescription)
+        onSaveFailure?(error.localizedDescription)
     }
 }
