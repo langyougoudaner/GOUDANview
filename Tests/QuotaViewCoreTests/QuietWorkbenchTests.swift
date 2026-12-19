@@ -197,6 +197,15 @@ struct QuietWorkbenchTests {
         #expect(container.trackingAreas.contains { $0.rect == container.bounds.insetBy(dx: 42, dy: 42) && !$0.options.contains(.inVisibleRect) })
     }
 
+    @Test func testCalendarControllerExportsAppKitMouseTrackingSelectors() {
+        let controller = GOUDANCalendarController(
+            store: GOUDANWorkbenchStore(isPreviewMode: true),
+            onOpenSettings: { _ in }
+        )
+        #expect(controller.responds(to: NSSelectorFromString("mouseEntered:")))
+        #expect(controller.responds(to: NSSelectorFromString("mouseExited:")))
+    }
+
     @Test func testShortAndReducedMotionTitlesStayStill() {
         _ = NSApplication.shared
         let rect = NSRect(x: 0, y: 0, width: 65, height: 22)

@@ -2,6 +2,33 @@
 
 All notable changes to **GOUDANview** are documented in this file.
 
+## [1.3.0] - 2026-12-19
+
+### Added
+- **Upstream Open-Source Final Feature Sync (`Duoasa/QuotaView v0.9.9-build.6` + PR `#191`, commit `6eae047`)**:
+  - **7 New / Updated Agent Integrations (17 total)**: Added **Orca**, **T3 Code**, **WorkBuddy**, **ZCode**, **Pi**, **Qoder**, and **Grok Build** (Cursor-compatible), including Orca/T3 Code desktop task readers and automatic card deduplication when Orca or T3 Code runs Codex in the same conversation turn.
+  - **Per-Agent 30-Day Token History, Cost & Activity Heatmap**: Integrated `AgentTokenHistory`, `LocalLogReader`, and `TokenHistoryPricing`, plus PR `#191` fixing Claude Code cache-read token pricing so daily cost estimates use component-accurate rates.
+  - **Claude Desktop Quotas & Leading-Agent Floating Capsule (`0.9.9 Build 5`)**: Fixed Claude Desktop local quota collection, switched the floating quota capsule to follow the first active quota provider (not Codex-only), and ignored stale account/workspace responses.
+  - **Island Approvals, Claude Single-Choice Replies & Core Engine Upgrades**: Upgraded Codex rollout discovery/metadata/app-server handling, Antigravity history & adapter, in-island approval/question typed content, Markdown result rendering, and Codex reset cards.
+- **Xcode-Free 17-Agent Icon Loader (`IslandBoardChrome`)**: Added raw `ProviderIcons.xcassets` `.imageset` (PNG/SVG + template rendering intent) fallback in `IslandProviderIcon` so all 17 agent icons render natively in Command Line Tools SwiftPM builds without requiring Xcode `actool` or an external `Assets.car`.
+
+### Fixed
+- **Menu-Bar Calendar Hover-Open Selector Regression (`GOUDANCalendarController`)**: Exported explicit `@objc(mouseEntered:)` and `@objc(mouseExited:)` selectors on `NSObject` subclass `GOUDANCalendarController` so AppKit `NSTrackingArea` hover-to-open and hover-to-dismiss fire reliably again.
+- **Display Build Number Parity**: Synchronized `QuotaViewDisplayBuildNumber` with `CFBundleVersion` (`4`) in `scripts/build-goudanview.sh`.
+
+### Changed
+- **Preserved All GOUDANview Custom Capabilities**: Kept the V5 Liquid Glass Calendar Workbench, embedded Quick Prompt Bar, native `SMAppService.mainApp` Launch at Login, 120Hz `CADisplayLink` synchronized Dynamic Island geometry, `v1.2.0` quiet idle wakeups/FSEvents/data-protection safeguards, Xcode-free `EnvironmentKey` compatibility (zero `@Entry`), and zero Sparkle / remote commercial announcements.
+
+## [1.2.0] - 2026-12-13
+
+### Added
+- **Workbench Data Protection (`GOUDANWorkbenchStore`)**: Added `.bak` backup-before-replace atomic persistence, unchanged-snapshot write suppression, external-modification conflict protection, and safe read-only pause when storage files fail validation.
+- **Quiet Runtime & Idle Wakeup Reduction**:
+  - Replaced continuous `GOUDANCalendarController` hover polling with `NSTrackingArea` event-driven tracking.
+  - Added `FSEvents`-backed adaptive idle backoff and lock/sleep suspension to `CodexLocalRolloutActivityClient`.
+  - Stopped `IslandSession` 1Hz timers when idle, unified display/system sleep & screen-lock pause handling, replaced 20Hz pointer polling with event-driven monitor callbacks, deduplicated identical widget snapshots, and changed plain scrolling titles/shimmers to finish after a single pass with hover replay.
+  - Added Swift Testing suites (`QuietRuntimeTests`, `QuietWorkbenchTests`).
+
 ## [1.1.0] - 2026-12-09
 
 ### Added

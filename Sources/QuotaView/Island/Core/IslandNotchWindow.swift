@@ -8,6 +8,7 @@ import QuotaViewCore
 struct IslandNotchGeometry: Equatable {
     let screenFrame: CGRect
     let usableBottomY: CGFloat
+    let safeTopInset: CGFloat
     let cameraWidth: CGFloat
     let centerX: CGFloat
     let bandHeight: CGFloat
@@ -29,6 +30,7 @@ struct IslandNotchGeometry: Equatable {
     var maximumExpandedHeight: CGFloat { max(0, screenFrame.maxY - usableBottomY - IslandBoardLayout.screenBottomClearance) }
     init(frame: CGRect, safeTop: CGFloat = 0, left: CGRect? = nil, right: CGRect? = nil, simulated: Bool = false, visibleFrame: CGRect? = nil) {
         screenFrame = frame
+        safeTopInset = safeTop
         // Keep the top attached to the display edge, reserving only the Dock/bottom clearance.
         usableBottomY = max(frame.minY, min(frame.maxY, visibleFrame?.minY ?? frame.minY))
         isSimulated = simulated
@@ -536,10 +538,9 @@ private struct IslandFloatingUsageCapsule: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if state.showsFloatingUsage {
-                IslandUsageCapsuleContent(windows: state.display?.usageSnapshot?.quotaWindows ?? [],
-                    current: state.display?.usageState.isCurrent == true,
-                    english: state.english, now: state.floatingUsageClock.now,
+            if state.showsFloatingUsage, let quota = state.leadingQuota {
+                IslandUsageCapsuleContent(periods: quota.periods, balance: quota.balance, showsRing: quota.showsRing,
+                    english: state.english, now: state.floatingUsage.now,
                     glassTint: state.display?.islandGlassTint ?? AppPreferences.IslandGlassTint.defaultValue)
                     .environment(\.appLanguage, state.language)
                 .position(x: geometry.value.rect.midX, y: geometry.value.rect.maxY + 24)
@@ -557,8 +558,9 @@ private struct IslandFloatingUsageCapsule: View {
 /// Shared artwork; callers supply either live usage or isolated settings illustration data.
 struct IslandUsageCapsuleContent: View {
     @Environment(\.appLanguage) private var appLanguage
-    let windows: [CodexQuotaWindowPresentation]
-    let current: Bool
+    let periods: [IslandLeadingQuota.Period]
+    var balance: String? = nil
+    var showsRing = true
     let english: Bool
     let now: Date
     var glassTint = AppPreferences.IslandGlassTint.defaultValue
@@ -568,11 +570,16 @@ struct IslandUsageCapsuleContent: View {
     @Environment(\.islandLiquidGlassEnabled) private var liquidGlassEnabled
 
     var body: some View {
-        let periods = IslandFloatingQuotaPeriods.windows(windows)
         HStack(spacing: 12) {
-            ForEach(periods.indices, id: \.self) { index in
-                if index > 0 { Capsule().fill(ink.opacity(0.22)).frame(width: 1, height: 12) }
-                period(periods[index], short: periods.count == 2 && index == 0)
+            if let balance { Text(balance).monospacedDigit() }
+            else if periods.allSatisfy({ $0.remaining == nil && $0.resetsAt == nil }) {
+                if showsRing { IslandQuotaRing(remainingPercent: nil) }
+                Text(showsRing ? "— · —" : "—")
+            } else {
+                ForEach(periods.indices, id: \.self) { index in
+                    if index > 0 { Capsule().fill(ink.opacity(0.22)).frame(width: 1, height: 12) }
+                    period(periods[index])
+                }
             }
         }
         .font(.system(size: 12, weight: .medium)).foregroundStyle(ink)
@@ -586,17 +593,17 @@ struct IslandUsageCapsuleContent: View {
         }
     }
 
-    private func period(_ window: CodexQuotaWindowPresentation?, short: Bool) -> some View {
-        let percent = current ? window?.remainingPercent : nil
+    private func period(_ window: IslandLeadingQuota.Period) -> some View {
+        let percent = window.remaining
         let copy = AppCopy(language: appLanguage ?? (english ? .english : .simplifiedChinese))
-        let countdown = copy.quotaCountdown(until: current ? window?.resetsAt : nil, now: now)
-        let title = (short ? copy.text("5小时", "5h") : copy.text("周额度", "Weekly"))
+        let countdown = copy.quotaCountdown(until: window.resetsAt, now: now)
+        let title = window.title
         let value = percent.map { "\(min(100, max(0, $0)))%" } ?? "—"
         return HStack(spacing: 6) {
             IslandQuotaRing(remainingPercent: percent)
             Text(title)
             Text(value).monospacedDigit()
-            Text(window?.resetsAt != nil && current ? copy.text("\(countdown)重置", "Resets in \(countdown)") : copy.text("重置时间 —", "Reset —"))
+            Text(window.resetsAt != nil ? copy.text("\(countdown)重置", "Resets in \(countdown)") : copy.text("重置时间 —", "Reset —"))
                 .foregroundStyle(ink.opacity(0.78)).monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
@@ -682,6 +689,7 @@ final class IslandNotchSurface: NSView {
     private var lastCompact: Bool?
     private(set) var transitionCount = 0
     private(set) var layoutCommitCount = 0
+    private(set) var reduceTransparency = false
 
 
     init(state: IslandBoardState) {
@@ -758,7 +766,7 @@ final class IslandNotchSurface: NSView {
     func update(state: IslandBoardState, animated: Bool) {
         let newRect = CGRect(x: (bounds.width - state.surfaceWidth) / 2, y: 0,
                              width: state.surfaceWidth, height: state.height)
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let usesGlass = state.display?.islandMaterial != .classic && !reduceTransparency
         let changed = targetRect != newRect || lastCompact != state.compact || content.frame != bounds
             || glassContainer.isHidden == usesGlass
@@ -877,7 +885,10 @@ final class IslandNotchSurface: NSView {
         }
     }
     func containsSurfacePoint(_ point: CGPoint) -> Bool {
-        (shell.presentation()?.path ?? shell.path)?.contains(point) ?? false
+        let geometry = state.geometry
+        if geometry.hasCamera && !geometry.isSimulated && point.y >= 0 && point.y < geometry.safeTopInset
+            && abs(point.x - bounds.midX) < geometry.cameraWidth / 2 { return false }
+        return (shell.presentation()?.path ?? shell.path)?.contains(point) ?? false
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         // AppKit supplies hitTest points in the superview's coordinates. This
@@ -933,8 +944,8 @@ private final class IslandNotchPanel: NSPanel {
 @MainActor
 final class IslandBoardController {
     let state = IslandBoardState()
-    private let panel: NSPanel
-    let surface: IslandNotchSurface
+    private var window: IslandNotchPanel?
+    private lazy var surface = IslandNotchSurface(state: state)
     private let presentsWindows: Bool
     private var monitors: [Any] = []
     private var screenObserver: NSObjectProtocol?
@@ -951,11 +962,14 @@ final class IslandBoardController {
     var onConfirmation: ((Int, UUID, IslandConfirmationDecision) -> Void)?
     var onClaimConfirmation: ((Int, UUID) -> Void)?
     var onDismissConfirmation: ((Int, UUID) -> Void)?
-    var isVisible: Bool { panel.isVisible }
-    var frame: CGRect { panel.frame }
+    private var refreshGeneration: UInt64 = 0
+    private var stateObservation: AnyCancellable?
+    private var stateChangedSinceUpdate = true
     var onPointerEvent: ((NSEvent.EventType) -> Void)?
+    var isVisible: Bool { window?.isVisible == true }
+    var frame: CGRect { window?.frame ?? .zero }
     var blocksPointerScreenSwitch: Bool {
-        guard panel.isVisible else { return false }
+        guard let panel = window, panel.isVisible else { return false }
         if containsPointer() || (panel.isKeyWindow && panel.firstResponder is NSTextView) { return true }
         if case .submitting = state.approval?.request.phase { return true }
         return false
@@ -969,48 +983,69 @@ final class IslandBoardController {
     }
     init(presentsWindows: Bool = true) {
         self.presentsWindows = presentsWindows
-        panel = IslandNotchPanel(contentRect: .init(x: 0, y: 0, width: 468, height: 352),
+        state.onSelect = { [weak self] id in
+            guard let self else { return }
+            let before = self.refreshGeneration
+            self.onSelect?(id)
+            if self.refreshGeneration == before {
+                self.refresh()
+            }
+        }
+        state.onConfirmation = { [weak self] id, requestID, decision in self?.onConfirmation?(id, requestID, decision) }
+        state.onClaimConfirmation = { [weak self] id, requestID in self?.onClaimConfirmation?(id, requestID) }
+        state.onDismissConfirmation = { [weak self] id, requestID in self?.onDismissConfirmation?(id, requestID) }
+        state.onChange = { [weak self] in self?.refresh() }
+    }
+
+    private func makePanel(frame: CGRect) -> IslandNotchPanel {
+        stateObservation = state.objectWillChange.sink { [weak self] in self?.stateChangedSinceUpdate = true }
+        let panel = IslandNotchPanel(contentRect: frame,
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        surface = IslandNotchSurface(state: state)
+        window = panel
         panel.isReleasedWhenClosed = false; panel.isFloatingPanel = true
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.canHide = false
         panel.hidesOnDeactivate = false; panel.level = .init(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.transient, .moveToActiveSpace, .fullScreenAuxiliary]
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.animationBehavior = .none; panel.contentView = surface
         panel.title = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "GOUDANview")
             + " · " + state.text("任务", "Tasks")
         panel.isExcludedFromWindowsMenu = false
         panel.acceptsMouseMovedEvents = true
-        state.onSelect = { [weak self] in self?.onSelect?($0) }
-        state.onConfirmation = { [weak self] id, requestID, decision in self?.onConfirmation?(id, requestID, decision) }
-        state.onClaimConfirmation = { [weak self] id, requestID in self?.onClaimConfirmation?(id, requestID) }
-        state.onDismissConfirmation = { [weak self] id, requestID in self?.onDismissConfirmation?(id, requestID) }
-        state.onChange = { [weak self] in self?.refresh() }
         // 复用窗口原有的本地和全局监听。松开鼠标后即使不再移动也能重新判断跨屏停留。
         let pointerEvents: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown,
                                                     .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp]
         if let local = NSEvent.addLocalMonitorForEvents(matching: pointerEvents.union(.keyDown), handler: { [weak self] event in
-            guard let self, panel.isVisible else { return event }
+            guard let self, let panel = window, panel.isVisible else { return event }
             if event.type != .keyDown { onPointerEvent?(event.type) }
             trackPointer()
             if event.type == .keyDown, event.keyCode == 53, panel.isKeyWindow, !(panel.firstResponder is NSTextView) {
                 state.escape(); return nil
             }
-            if event.type == .leftMouseDown || event.type == .rightMouseDown { dismissOutside() }
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                dismissOutside(at: screenPoint(for: event))
+            }
             return event
         }) { monitors.append(local) }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: pointerEvents, handler: { [weak self] event in
-            guard let self, panel.isVisible else { return }
+            guard let self, isVisible else { return }
             onPointerEvent?(event.type)
             trackPointer()
-            if event.type == .leftMouseDown || event.type == .rightMouseDown { dismissOutside() }
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                let point = screenPoint(for: event)
+                if event.type == .leftMouseDown && state.compact && containsScreenPoint(point) {
+                    state.preview()
+                } else {
+                    dismissOutside(at: point)
+                }
+            }
         }) { monitors.append(global) }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.syncGeometry(); self?.refresh() }
             }
+        return panel
     }
     deinit {
         monitors.forEach(NSEvent.removeMonitor)
@@ -1029,28 +1064,43 @@ final class IslandBoardController {
     }
     func update(model: CodexMultitaskDisplay, reduceMotion: Bool, simulateHardwareNotch: Bool = false) {
         self.simulateHardwareNotch = simulateHardwareNotch
-        syncGeometry(); state.update(model, reduceMotion: reduceMotion)
+        if model.visible || window != nil { syncGeometry() }
+        // Identical snapshots still advance the quota clock. Local layout changes, such
+        // as resolving a conversation link, can require a pass without a new snapshot.
+        state.update(model, reduceMotion: reduceMotion, canReuseLayout: canReuseLayout(for: model.visible))
+        stateChangedSinceUpdate = false
+    }
+    private func canReuseLayout(for visible: Bool) -> Bool {
+        guard let panel = window, !stateChangedSinceUpdate, !state.taskScrollLink.isChangingLayout else { return false }
+        return (!presentsWindows || panel.isVisible == visible) && panel.frame == targetFrame
+            && surface.reduceTransparency == NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+    private var targetFrame: CGRect {
+        let area = state.geometry.screenFrame
+        let width = state.maximumExpandedWidth + IslandBoardLayout.outerEffectInset * 2
+        let height = min(area.height, state.geometry.maximumExpandedHeight + IslandBoardLayout.screenBottomClearance)
+        return CGRect(
+            x: floor(state.geometry.centerX - width / 2),
+            y: round(area.maxY - height),
+            width: round(width),
+            height: round(height)
+        )
     }
     private func refresh() {
+        guard state.display?.visible == true || window != nil else { return }
+        refreshGeneration &+= 1
         if state.presentation == .resting && lastPresentation != .resting {
             suppressHoverUntilExit = pointerInside
             hoverOpen?.cancel(); hoverOpen = nil
         }
         let becamePinned = state.presentation == .pinned && lastPresentation != .pinned
         lastPresentation = state.presentation
-        let area = state.geometry.screenFrame
         // Reserve the usable display height once, allowing confirmation content
         // to grow without resizing the native window on each request or animation frame.
-        let width = state.maximumExpandedWidth + IslandBoardLayout.outerEffectInset * 2
-        let height = min(area.height, state.geometry.maximumExpandedHeight + IslandBoardLayout.screenBottomClearance)
         // Anchor to the actual display edge, never the menu-bar-excluding visibleFrame.
-        let next = CGRect(
-            x: floor(state.geometry.centerX - width / 2),
-            y: round(area.maxY - height),
-            width: round(width),
-            height: round(height)
-        )
-        let geometryChanged = lastRequestedWindowFrame != next
+        let next = targetFrame
+        let panel = window ?? makePanel(frame: next)
+        let geometryChanged = lastRequestedWindowFrame != next || panel.frame != next
         if geometryChanged {
             lastRequestedWindowFrame = next
             panel.setFrame(next, display: false)
@@ -1069,13 +1119,13 @@ final class IslandBoardController {
         }
         // Do not synthesize a hover entry on launch/resize; only real mouse events
         // drive the dwell timer. This also prevents collapse/reopen loops.
-        panel.ignoresMouseEvents = !containsPointer()
+        panel.ignoresMouseEvents = pointerHit(at: NSEvent.mouseLocation).ignoresMouseEvents
         transitionHitUpdate?.cancel(); transitionHitUpdate = nil
         if panel.isVisible && !state.reduceMotion {
             // One completion check releases transparent space even when the
             // pointer stays still while the shell shrinks underneath it.
             let work = DispatchWorkItem { [weak self] in
-                guard let self, panel.isVisible else { return }
+                guard let self, isVisible else { return }
                 transitionHitUpdate = nil; trackPointer()
             }
             transitionHitUpdate = work
@@ -1083,21 +1133,34 @@ final class IslandBoardController {
             DispatchQueue.main.asyncAfter(deadline: .now() + transitionDuration + 0.02, execute: work)
         }
     }
-    private func containsPointer() -> Bool {
-        let point = NSEvent.mouseLocation
+    private func screenPoint(for event: NSEvent) -> CGPoint {
+        if let eventWindow = event.window {
+            return eventWindow.convertPoint(toScreen: event.locationInWindow)
+        }
+        return NSEvent.mouseLocation
+    }
+    private func pointerHit(at point: CGPoint) -> (inside: Bool, ignoresMouseEvents: Bool) {
+        guard let panel = window else { return (false, true) }
         let local = CGPoint(x: point.x - panel.frame.minX, y: panel.frame.maxY - point.y)
-        return surface.containsSurfacePoint(local)
+        let inside = surface.containsSurfacePoint(local)
+        return (inside, !inside)
+    }
+    private func containsScreenPoint(_ point: CGPoint) -> Bool {
+        pointerHit(at: point).inside
+    }
+    private func containsPointer() -> Bool {
+        containsScreenPoint(NSEvent.mouseLocation)
     }
     private func trackPointer() {
-        guard panel.isVisible else { return }
-        let inside = containsPointer()
-        panel.ignoresMouseEvents = !inside
+        guard let panel = window, panel.isVisible else { return }
+        let (inside, ignoresMouseEvents) = pointerHit(at: NSEvent.mouseLocation)
+        panel.ignoresMouseEvents = ignoresMouseEvents
         guard inside != pointerInside else { return }
         pointerInside = inside
         hoverOpen?.cancel(); hoverClose?.cancel(); hoverOpen = nil; hoverClose = nil
         if inside && state.compact && !suppressHoverUntilExit {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, pointerInside, panel.isVisible, !suppressHoverUntilExit else { return }
+                guard let self, pointerInside, isVisible, !suppressHoverUntilExit else { return }
                 hoverOpen = nil; state.preview()
             }
             hoverOpen = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
@@ -1105,17 +1168,19 @@ final class IslandBoardController {
             suppressHoverUntilExit = false
             if state.presentation == .preview {
                 let work = DispatchWorkItem { [weak self] in
-                    guard let self, !pointerInside, !(panel.firstResponder is NSTextView), state.approval?.request.phase.canSubmit != false else { return }
+                    guard let self, !pointerInside, !(window?.firstResponder is NSTextView), state.approval?.request.phase.canSubmit != false else { return }
                     hoverClose = nil; state.endPreview()
                 }
                 hoverClose = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
             }
         }
     }
-    private func dismissOutside() {
-        if panel.isVisible && !containsPointer() && !state.compact { state.dismissFromOutside() }
+    private func dismissOutside(at point: CGPoint? = nil) {
+        let hit = point.map(containsScreenPoint) ?? containsPointer()
+        if isVisible && !hit && !state.compact { state.dismissFromOutside() }
     }
     func stop() {
+        guard let panel = window else { return }
         surface.stop()
         transitionHitUpdate?.cancel(); transitionHitUpdate = nil
         hoverOpen?.cancel(); hoverClose?.cancel(); hoverOpen = nil; hoverClose = nil

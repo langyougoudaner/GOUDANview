@@ -87,6 +87,7 @@ final class IslandSession {
     private var remaining: Int?
     private var weeklyRemaining: Int?
     private var quotaResetsAt: Date?
+    private var savedCodexStatistics: CodexTokenStatistics?
     private var usageSnapshot: CurrentCodexPresentation?
     private var usageState: IslandUsagePresentation.State = .loading
     private var usageOptions = IslandUsageOptions()
@@ -107,6 +108,9 @@ final class IslandSession {
     private var lockObservations: [NSObjectProtocol] = []
     private var privacy = false
     private var backgroundMemorySnapshots: [CodexActivitySnapshot] = []
+    var agentTokenDays: [IslandAgentProvider: [DailyTokenActivity]] = [:] {
+        didSet { if oldValue != agentTokenDays { refresh() } }
+    }
     var agentQuotas: [IslandAgentProvider: AgentQuotaState] = [:] {
         didSet { if oldValue != agentQuotas { refresh() } }
     }
@@ -167,7 +171,7 @@ final class IslandSession {
             })
         }
     }
-    func update(english: Bool, remaining: Int?, enabled: Bool, privacy: Bool, weeklyRemaining: Int? = nil, quotaResetsAt: Date? = nil, usageSnapshot: CurrentCodexPresentation? = nil, usageState: IslandUsagePresentation.State = .loading, usageOptions: IslandUsageOptions = .init(), cardOptions: IslandTaskCardOptions = .init(), progressEffect: AppPreferences.CodexActivityProgressEffect = .dropField, automaticPopupEnabled: Bool = true, automaticPopupDuration: Int = AppPreferences.CodexActivityAutomaticPopupTiming.defaultDuration, expandedWidth: Double = AppPreferences.IslandExpandedWidth.defaultValue, islandMaterial: AppPreferences.IslandMaterial = .liquidGlass, islandGlassAppearance: AppPreferences.IslandGlassAppearance = .dark, islandGlassDegree: Double = AppPreferences.IslandGlassDegree.defaultValue, islandGlassTint: Double = AppPreferences.IslandGlassTint.defaultValue, islandFloatingUsageEnabled: Bool = true, backgroundMemorySnapshots: [CodexActivitySnapshot] = [], followsFocus: Bool = false, followsPointer: Bool = false, fixedScreenID: String = "", language: AppPreferences.Language? = nil) {
+    func update(english: Bool, remaining: Int?, enabled: Bool, privacy: Bool, weeklyRemaining: Int? = nil, quotaResetsAt: Date? = nil, usageSnapshot: CurrentCodexPresentation? = nil, savedCodexStatistics: CodexTokenStatistics? = nil, usageState: IslandUsagePresentation.State = .loading, usageOptions: IslandUsageOptions = .init(), cardOptions: IslandTaskCardOptions = .init(), progressEffect: AppPreferences.CodexActivityProgressEffect = .dropField, automaticPopupEnabled: Bool = true, automaticPopupDuration: Int = AppPreferences.CodexActivityAutomaticPopupTiming.defaultDuration, expandedWidth: Double = AppPreferences.IslandExpandedWidth.defaultValue, islandMaterial: AppPreferences.IslandMaterial = .liquidGlass, islandGlassAppearance: AppPreferences.IslandGlassAppearance = .dark, islandGlassDegree: Double = AppPreferences.IslandGlassDegree.defaultValue, islandGlassTint: Double = AppPreferences.IslandGlassTint.defaultValue, islandFloatingUsageEnabled: Bool = true, backgroundMemorySnapshots: [CodexActivitySnapshot] = [], followsFocus: Bool = false, followsPointer: Bool = false, fixedScreenID: String = "", language: AppPreferences.Language? = nil) {
         self.followsFocus = followsFocus
         if self.followsPointer != followsPointer { resetPointerDwell() }
         self.followsPointer = followsPointer
@@ -184,6 +188,7 @@ final class IslandSession {
         self.islandMaterial = islandMaterial
         self.islandGlassAppearance = islandGlassAppearance
         self.progressEffect = progressEffect
+        self.savedCodexStatistics = savedCodexStatistics
         self.usageSnapshot = usageSnapshot
         self.usageState = usageState
         self.quotaResetsAt = quotaResetsAt
@@ -216,8 +221,9 @@ final class IslandSession {
         }
         scheduleFocusCheck()
         let now = Date()
-        guard clock == nil, enabled, !locked, state.showsFloatingUsage, usageState.isCurrent,
-              usageSnapshot?.quotaWindows.contains(where: { ($0.resetsAt ?? .distantPast) > now }) == true else {
+        let hasActiveReset = state.leadingQuota?.periods.contains(where: { ($0.resetsAt ?? .distantPast) > now }) == true
+            || (usageState.isCurrent && usageSnapshot?.quotaWindows.contains(where: { ($0.resetsAt ?? .distantPast) > now }) == true)
+        guard clock == nil, enabled, !locked, state.showsFloatingUsage, hasActiveReset else {
             minuteTick?.cancel()
             minuteTick = nil
             return
@@ -227,14 +233,13 @@ final class IslandSession {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             minuteTick = nil
-            board.state.floatingUsageClock.advance(to: Date())
+            board.state.floatingUsage.advance(to: Date())
             updateClock()
         }
         minuteTick = work
         let delay = 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
-
     private func followActiveWindow() {
         guard enabled, !locked, followsFocus, !followsPointer, pointerScreens.count > 1,
               let target = IslandScreenSelection.target(followsFocus: true, fixedID: fixedScreenID, previous: board.screen)
@@ -331,7 +336,9 @@ final class IslandSession {
         var display = model.display(english: english, remaining: remaining, enabled: enabled && !locked, privacy: privacy, language: language, cardOptions: cardOptions)
         display.weeklyRemainingPercent = weeklyRemaining
         display.quotaResetsAt = quotaResetsAt
+        display.savedCodexStatistics = privacy ? nil : savedCodexStatistics
         display.usageSnapshot = privacy ? nil : usageSnapshot
+        display.agentTokenDays = privacy ? [:] : agentTokenDays
         display.agentQuotas = privacy ? [:] : agentQuotas
         display.antigravityUsage = privacy ? nil : antigravityUsage
         display.claudeUsage = privacy ? nil : claudeUsage

@@ -40,13 +40,13 @@ struct IslandUsageOptions: Equatable {
 /// Enabled quota sources follow their order in Agent settings.
 extension IslandUsageOptions {
     func providers(claude: IslandClaudeUsage?, antigravity: AntigravityUsage?,
-                   external: [IslandAgentProvider: AgentQuotaState]) -> [IslandAgentProvider] {
+                   external: [IslandAgentProvider: AgentQuotaState], history: [IslandAgentProvider: [DailyTokenActivity]] = [:]) -> [IslandAgentProvider] {
         providerOrder.filter { provider in
             switch provider {
             case .codex: codexEnabled
             case .claudeCode: claudeEnabled || claude != nil
             case .antigravity: antigravity != nil
-            default: provider.quotaSource != nil && external[provider] != nil
+            default: (provider.quotaSource != nil && external[provider] != nil) || history[provider]?.isEmpty == false
             }
         }
     }
@@ -123,7 +123,7 @@ enum IslandUsageQuotaLabels {
         }
     }
 
-    private static func familyKey(for title: String) -> String {
+    static func familyKey(for title: String) -> String {
         for suffix in [" 5-hour", " weekly", " monthly"] where title.lowercased().hasSuffix(suffix) {
             return String(title.dropLast(suffix.count))
         }
@@ -142,6 +142,76 @@ enum IslandUsageQuotaLabels {
         usage?.didCheckAccount == true
             ? copy.text("实时额度暂不可用", "Live quota unavailable")
             : copy.text("等待数据", "Waiting for data")
+    }
+}
+
+/// The header and floating capsule share the first enabled quota source in Agent settings.
+struct IslandLeadingQuota: Equatable {
+    struct Period: Equatable {
+        let title: String
+        let remaining: Int?
+        let resetsAt: Date?
+
+        init(_ title: String, _ remaining: Int?, _ resetsAt: Date?) {
+            self.title = title
+            self.remaining = remaining.map { min(100, max(0, $0)) }
+            self.resetsAt = resetsAt.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+        }
+    }
+
+    let provider: IslandAgentProvider
+    var periods: [Period] = []
+    var balance: String?
+    var summary: Period? { periods.first { $0.remaining != nil } ?? periods.first { $0.resetsAt != nil } }
+    var showsRing: Bool { provider != .dsh && balance == nil }
+
+    init?(display: CodexMultitaskDisplay, copy: AppCopy) {
+        guard !display.privacyMode, let provider = display.usageOptions.providers(claude: display.claudeUsage,
+            antigravity: display.antigravityUsage, external: display.agentQuotas).first else { return nil }
+        self.provider = provider
+        func title(_ minutes: Int?) -> String { IslandUsageQuotaLabels.title(minutes: minutes, copy: copy, compact: true) }
+        switch provider {
+        case .codex:
+            guard let snapshot = display.usageSnapshot else {
+                if display.usageState.isCurrent || display.usageState == .loading {
+                    periods = [Period(title(nil), display.remainingPercent, display.quotaResetsAt)]
+                }
+                return
+            }
+            guard display.usageState.isCurrent else { return }
+            if snapshot.quotaWindows.isEmpty {
+                periods = [Period(title(snapshot.windowDurationMinutes), snapshot.remainingPercent, snapshot.resetsAt)]
+            } else {
+                let standard = IslandFloatingQuotaPeriods.windows(snapshot.quotaWindows)
+                if standard.contains(where: { $0 != nil }) {
+                    periods = standard.map { Period(title($0?.windowDurationMinutes ?? 10_080), $0?.remainingPercent, $0?.resetsAt) }
+                } else {
+                    periods = snapshot.quotaWindows.prefix(2).map { Period(title($0.windowDurationMinutes), $0.remainingPercent, $0.resetsAt) }
+                }
+            }
+        case .claudeCode:
+            let claude = display.claudeUsage
+            periods = [Period(title(300), claude?.fiveHour?.remainingPercent, claude?.fiveHour?.resetsAt),
+                       Period(title(10_080), claude?.sevenDay?.remainingPercent, claude?.sevenDay?.resetsAt)]
+        case .antigravity:
+            let gemini = (display.antigravityUsage?.account?.windows ?? []).filter {
+                $0.title.split(whereSeparator: { $0.isWhitespace || $0 == "-" }).first?.lowercased() == "gemini"
+            }
+            let ordered = IslandUsageQuotaLabels.orderedAccountWindows(gemini)
+            guard let first = ordered.first else { return }
+            let family = IslandUsageQuotaLabels.familyKey(for: first.title)
+            periods = ordered.prefix { IslandUsageQuotaLabels.familyKey(for: $0.title) == family }.prefix(2).map {
+                let cadence = $0.title.dropFirst(family.count).trimmingCharacters(in: .whitespaces)
+                let label = cadence.isEmpty ? title(nil) : IslandUsageQuotaLabels.accountTitle(cadence, copy: copy, compact: true)
+                return Period(label, $0.remaining, $0.resetsAt)
+            }
+        default:
+            guard let report = display.agentQuotas[provider]?.report else { return }
+            if let value = report.balance?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty { balance = value }
+            periods = report.windows.prefix(2).map {
+                Period(IslandUsageQuotaLabels.accountTitle($0.title, copy: copy, compact: true), $0.remaining, $0.resetsAt)
+            }
+        }
     }
 }
 
@@ -209,7 +279,7 @@ struct IslandSessionMetadata: Equatable {
         }
     }
     var usesExtraLine: Bool {
-        (modelTitle as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold)]).width > 190
+        (modelTitle as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: IslandBoardLayout.metadataFont, weight: .regular)]).width > 190
     }
     // Child activity occupies one bounded third row inside the same card.
     // Admitting more children changes horizontal content, never the row height.
@@ -220,7 +290,7 @@ struct IslandSessionMetadata: Equatable {
     func primaryContentHeight(width: CGFloat) -> CGFloat {
         guard usesExtraLine else { return IslandBoardLayout.rowHeight }
         let rect = (modelTitle as NSString).boundingRect(with: .init(width: max(80, width - IslandBoardLayout.contentInset * 2), height: 10000),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold)])
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: NSFont.systemFont(ofSize: IslandBoardLayout.metadataFont, weight: .regular)])
         return IslandBoardLayout.rowHeight + ceil(rect.height) + IslandBoardLayout.lineGap
     }
     var durationTitle: String {
@@ -299,6 +369,12 @@ extension AppCopy {
 
 enum IslandTaskStatus: String, CaseIterable {
     case thinking, working, compacting, waiting, completed, failed, unknown, cancelled, queued
+    var terminal: Bool {
+        switch self {
+        case .completed, .failed, .cancelled: true
+        default: false
+        }
+    }
     var visualState: CodexActivityVisualState {
         switch self {
         case .thinking, .queued: .thinking
@@ -344,13 +420,33 @@ struct CodexPublicTraceItem: Equatable {
     var isStepTitle = false
 }
 enum IslandAgentProvider: String, CaseIterable, Equatable, Sendable {
-    case codex, claudeCode, dsh, kimiCode, cursor, geminiCLI, openCode, antigravity, copilotCLI, devinDesktop, devinCLI
-    var usesApplicationArtwork: Bool { [.codex, .claudeCode, .antigravity].contains(self) }
+    case codex, claudeCode, dsh, kimiCode, cursor, geminiCLI, openCode, antigravity, copilotCLI, devinDesktop, devinCLI, orca, t3Code, zCode, pi, workBuddy, qoder
+    var usesApplicationArtwork: Bool { [.codex, .claudeCode, .antigravity, .orca, .t3Code].contains(self) }
+    var readsDesktopTasks: Bool { [.orca, .t3Code, .workBuddy].contains(self) }
     var isObserverOnly: Bool { self != .codex && self != .claudeCode }
     var isDevin: Bool { self == .devinDesktop || self == .devinCLI }
-    var usesExternalHooks: Bool { [.cursor, .geminiCLI, .openCode, .antigravity, .copilotCLI, .devinDesktop, .devinCLI].contains(self) }
+    var usesExternalHooks: Bool { [.cursor, .geminiCLI, .openCode, .antigravity, .copilotCLI, .devinDesktop, .devinCLI, .zCode, .pi, .qoder].contains(self) }
+    // Raw values are stable storage and bridge identifiers, independent of product renames.
     var displayName: String {
-        switch self { case .codex: "Codex"; case .claudeCode: "Claude Code"; case .dsh: "DSH"; case .kimiCode: "Kimi Code"; case .cursor: "Cursor"; case .geminiCLI: "Gemini CLI"; case .antigravity: "Antigravity"; case .openCode: "OpenCode"; case .copilotCLI: "GitHub Copilot CLI"; case .devinDesktop: "Devin Desktop"; case .devinCLI: "Devin CLI" }
+        switch self {
+        case .codex: "Codex"
+        case .claudeCode: "Claude Code"
+        case .dsh: "DeepSeek Harness"
+        case .kimiCode: "Kimi Code CLI"
+        case .cursor: "Grok Build"
+        case .geminiCLI: "Gemini CLI"
+        case .antigravity: "Antigravity"
+        case .openCode: "OpenCode"
+        case .copilotCLI: "GitHub Copilot CLI"
+        case .devinDesktop: "Devin Desktop"
+        case .devinCLI: "Devin CLI"
+        case .orca: "Orca"
+        case .t3Code: "T3 Code"
+        case .zCode: "ZCode"
+        case .pi: "Pi"
+        case .workBuddy: "WorkBuddy"
+        case .qoder: "Qoder"
+        }
     }
 }
 enum IslandConfirmationDecision: Equatable { case allowOnce, reject, skipQuestion, reply(IslandApprovalJSON), sendVisibleCodexQuestion(IslandApprovalJSON) }
@@ -368,6 +464,8 @@ struct IslandConfirmation: Identifiable, Equatable {
     var protocolRequest: IslandCodexApprovalRequest?
     var canRespond = false; var queueIndex = 1; var queueCount = 1
     // Local presentation handoff, never an approval or an answer.
+    var sourceTaskID: Int?
+    var sourceConversationURL: URL?
     var canDismissLocally = false
     var provider: IslandAgentProvider = .codex
 }

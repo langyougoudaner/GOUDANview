@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.0-0A84FF" alt="Version 1.1.0">
+  <img src="https://img.shields.io/badge/version-1.3.0-0A84FF" alt="Version 1.3.0">
   <img src="https://img.shields.io/badge/macOS-26%2B%20Liquid%20Glass-111111" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Swift-6.0-F05138" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue.svg" alt="GPL-3.0-only"></a>
@@ -25,7 +25,7 @@
 
 **GOUDANview** is a local-first native macOS productivity app that brings **multi-Agent live monitoring**, a **Liquid Glass calendar & todo workbench**, and **one-click prompt copying** together into two clean top-bar entry points:
 
-- **Top-Notch Dynamic Island**: Track live session states, approvals, interactive questions, and quota snapshots across local AI agents (Codex, Claude Code, Gemini CLI, Cursor, Copilot CLI, OpenCode, Devin, Antigravity, Kimi Code, DSH, and more).
+- **Top-Notch Dynamic Island**: Track live session states, approvals, interactive questions, 30-day per-agent token/cost heatmaps, and quota snapshots across 17 local AI agents (Codex, Claude Code, Antigravity, DeepSeek Harness, Kimi Code CLI, Grok Build, Gemini CLI, OpenCode, GitHub Copilot CLI, Devin Desktop / CLI, Orca, T3 Code, WorkBuddy, ZCode, Pi, and Qoder).
 - **Single Menu-Bar Calendar Icon**: Hover to peek at the native macOS 26 **Liquid Glass** calendar workbench and bottom quick-prompt strip; move away to auto-dismiss cleanly without interrupting your active window.
 
 <a name="upstream-attribution"></a>
@@ -33,7 +33,7 @@
 
 GOUDANview is an open-source derivative and feature consolidation:
 
-1. **Dynamic Island & Multi-Agent Core** is derived from **[Duoasa/QuotaView](https://github.com/Duoasa/QuotaView)** (baseline `v0.9.9-build.4`, commit `7c2bce1`, licensed under **`GPL-3.0-only`**).
+1. **Dynamic Island & Multi-Agent Core** is derived from **[Duoasa/QuotaView](https://github.com/Duoasa/QuotaView)** (initial baseline `v0.9.9-build.4` `7c2bce1`, synced through open-source `v0.9.9-build.6` + PR `#191` `6eae047`, licensed under **`GPL-3.0-only`**).
 2. **V5 Liquid Glass Calendar, Task Reminders & Quick Prompt System** is integrated from the author's previous standalone project, **Desktop Sentry**.
 3. In compliance with `GPL-3.0-only`, GOUDANview is distributed under **`GPL-3.0-only`** with all upstream licenses and third-party notices preserved ([`LICENSE`](LICENSE), [`LICENSES/MIT.txt`](LICENSES/MIT.txt), [`ProviderIconNotices.txt`](Sources/QuotaView/Resources/ProviderIconNotices.txt), [`YamsNotices.txt`](Sources/QuotaView/Resources/YamsNotices.txt), and [`AstaSans-OFL.txt`](Resources/Fonts/AstaSans-OFL.txt)).
 

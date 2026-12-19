@@ -419,7 +419,8 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         alert.runModal()
     }
 
-    @objc func mouseEntered(with event: NSEvent) {
+    @objc(mouseEntered:)
+    func mouseEntered(with event: NSEvent) {
         guard event.trackingArea === statusTracking, activeContextMenu == nil else { return }
         if calendarPanel?.isVisible == true {
             enteredCalendarRegion()
@@ -428,7 +429,7 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         hoverOpenWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.activeContextMenu == nil,
-                  self.calendarAnchorRect?.contains(NSEvent.mouseLocation) == true else { return }
+                  self.calendarAnchorRect?.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation) == true else { return }
             self.openCalendar(pinned: false)
         }
         hoverOpenWorkItem = work
@@ -436,7 +437,8 @@ final class GOUDANCalendarController: NSObject, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: work)
     }
 
-    @objc func mouseExited(with event: NSEvent) {
+    @objc(mouseExited:)
+    func mouseExited(with event: NSEvent) {
         guard event.trackingArea === statusTracking else { return }
         hoverOpenWorkItem?.cancel()
         hoverOpenWorkItem = nil

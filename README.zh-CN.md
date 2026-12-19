@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.0-0A84FF" alt="Version 1.1.0">
+  <img src="https://img.shields.io/badge/version-1.3.0-0A84FF" alt="Version 1.3.0">
   <img src="https://img.shields.io/badge/macOS-26%2B%20Liquid%20Glass-111111" alt="macOS 26+">
   <img src="https://img.shields.io/badge/Swift-6.0-F05138" alt="Swift 6">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue.svg" alt="GPL-3.0-only"></a>
@@ -25,7 +25,7 @@
 
 **GOUDANview** 是一款本地优先（Local-First）的原生 macOS 效率工具。它把 **AI Agent 实时状态监控** 与 **日常日程待办、快捷提示词复用** 收敛进屏幕顶部极简双入口：
 
-- **屏幕顶部刘海灵动岛**：抬眼查看多款 AI Agent（Codex、Claude Code、Gemini CLI、Cursor、Copilot CLI、OpenCode、Devin、Antigravity、Kimi Code、DSH 等）的实时状态、审批请求、问题回复与剩余额度。
+- **屏幕顶部刘海灵动岛**：抬眼查看 17 款 AI Agent（Codex、Claude Code、Antigravity、DeepSeek Harness、Kimi Code CLI、Grok Build、Gemini CLI、OpenCode、GitHub Copilot CLI、Devin Desktop / CLI、Orca、T3 Code、WorkBuddy、ZCode、Pi、Qoder）的实时状态、审批请求、问题回复、剩余额度与近 30 天 Token/费用热图。
 - **单一菜单栏日历图标**：鼠标悬停即可唤出 macOS 26 原生 **Liquid Glass** 液态玻璃日历工作台与底部快捷提示词一键复制栏，移开自动收回，不打断当前窗口工作流。
 
 <a name="upstream-attribution"></a>
@@ -33,7 +33,7 @@
 
 本项目为开源二次开发与功能整合作品：
 
-1. **核心灵动岛与多 Agent 框架** 基于开源项目 **[Duoasa/QuotaView](https://github.com/Duoasa/QuotaView)**（基线版本 `v0.9.9-build.4`，commit `7c2bce1`，授权协议 **`GPL-3.0-only`**）。
+1. **核心灵动岛与多 Agent 框架** 基于开源项目 **[Duoasa/QuotaView](https://github.com/Duoasa/QuotaView)**（初始基线 `v0.9.9-build.4` `7c2bce1`，已同步吸收开源终版 `v0.9.9-build.6` 及 PR `#191` `6eae047`，授权协议 **`GPL-3.0-only`**）。
 2. **V5 液态玻璃日历、任务提醒与快捷提示词体系** 整合自作者原有独立项目 **Desktop Sentry（桌面哨兵）**。
 3. 依据 `GPL-3.0-only` 协议要求，本项目继续以 **`GPL-3.0-only`** 开源，完整保留根目录 [`LICENSE`](LICENSE)、[`LICENSES/MIT.txt`](LICENSES/MIT.txt) 以及全部第三方声明文件（[`ProviderIconNotices.txt`](Sources/QuotaView/Resources/ProviderIconNotices.txt)、[`YamsNotices.txt`](Sources/QuotaView/Resources/YamsNotices.txt)、[`AstaSans-OFL.txt`](Resources/Fonts/AstaSans-OFL.txt)）。
 

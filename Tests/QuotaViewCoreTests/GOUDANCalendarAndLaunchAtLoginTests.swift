@@ -182,4 +182,14 @@ final class GOUDANCalendarAndLaunchAtLoginTests: XCTestCase {
             GOUDANCalendarPanelMotion.openDuration(reduceMotion: false)
         )
     }
+
+    @MainActor
+    func testCalendarControllerRespondsToAppKitTrackingSelectors() {
+        let controller = GOUDANCalendarController(
+            store: GOUDANWorkbenchStore(isPreviewMode: true),
+            onOpenSettings: { _ in }
+        )
+        XCTAssertTrue(controller.responds(to: NSSelectorFromString("mouseEntered:")))
+        XCTAssertTrue(controller.responds(to: NSSelectorFromString("mouseExited:")))
+    }
 }
